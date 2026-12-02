@@ -632,6 +632,141 @@ export async function ensureInitialCompanyData(actorUid: string, actorEmail: str
   }
 }
 
+/**
+ * Restores only missing baseline master documents (company, settings, departments, positions, shifts)
+ * directly in Cloud Firestore without overwriting existing customized records.
+ */
+export async function restoreMissingMasterSeed(actorUid: string, actorEmail: string): Promise<number> {
+  if (!auth.currentUser) throw new Error('Autentikasi diperlukan.');
+  await ensureInitialCompanyData(actorUid, actorEmail);
+
+  const batch = writeBatch(db);
+  const ts = serverTimestamp();
+  let restoredCount = 0;
+
+  const depts = [
+    { departmentId: 'dept_eng', code: 'ENG', name: 'Engineering & Product', description: 'Pengembangan platform & aplikasi mobile' },
+    { departmentId: 'dept_hr', code: 'HRGA', name: 'People & Operations', description: 'Manajemen SDM, payroll, dan kepatuhan' },
+    { departmentId: 'dept_fin', code: 'FIN', name: 'Finance & Tax', description: 'Akuntansi, pajak PPh 21, dan kompensasi' },
+    { departmentId: 'dept_ops', code: 'OPS', name: 'Operations & Support', description: 'Operasional lapangan dan layanan pelanggan' },
+  ];
+  for (const d of depts) {
+    const ref = doc(db, 'departments', d.departmentId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      batch.set(ref, {
+        ...d,
+        companyId: DEFAULT_COMPANY_ID,
+        headEmployeeId: '',
+        recordStatus: 'active',
+        createdBy: actorUid,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+      restoredCount += 1;
+    }
+  }
+
+  const positions = [
+    { positionId: 'pos_swe', departmentId: 'dept_eng', title: 'Senior Software Engineer', grade: 'L4', defaultBaseSalary: 14_500_000 },
+    { positionId: 'pos_android', departmentId: 'dept_eng', title: 'Android Kotlin Developer', grade: 'L3', defaultBaseSalary: 11_500_000 },
+    { positionId: 'pos_hr_mgr', departmentId: 'dept_hr', title: 'HR & Payroll Specialist', grade: 'M1', defaultBaseSalary: 10_500_000 },
+    { positionId: 'pos_fin_ana', departmentId: 'dept_fin', title: 'Finance & Tax Analyst', grade: 'L3', defaultBaseSalary: 9_800_000 },
+    { positionId: 'pos_ops_sup', departmentId: 'dept_ops', title: 'Operations Supervisor', grade: 'S1', defaultBaseSalary: 9_200_000 },
+  ];
+  for (const p of positions) {
+    const ref = doc(db, 'positions', p.positionId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      batch.set(ref, {
+        ...p,
+        companyId: DEFAULT_COMPANY_ID,
+        description: `${p.title} (${p.grade})`,
+        recordStatus: 'active',
+        createdBy: actorUid,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+      restoredCount += 1;
+    }
+  }
+
+  const shifts = [
+    {
+      shiftId: 'shift_reg',
+      name: 'Regular Office (Senin - Jumat)',
+      startTime: '08:30',
+      endTime: '17:30',
+      breakMinutes: 60,
+      lateToleranceMinutes: 15,
+      workDaysLabel: 'Senin - Jumat',
+      isHoliday: false,
+    },
+    {
+      shiftId: 'shift_ops_pagi',
+      name: 'Operasional Pagi',
+      startTime: '07:00',
+      endTime: '16:00',
+      breakMinutes: 60,
+      lateToleranceMinutes: 10,
+      workDaysLabel: 'Senin - Sabtu',
+      isHoliday: false,
+    },
+  ];
+  for (const s of shifts) {
+    const ref = doc(db, 'shifts', s.shiftId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      batch.set(ref, {
+        ...s,
+        companyId: DEFAULT_COMPANY_ID,
+        recordStatus: 'active',
+        createdBy: actorUid,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+      restoredCount += 1;
+    }
+  }
+
+  const settingsRef = doc(db, 'system_settings', DEFAULT_SETTINGS_ID);
+  if (!(await getDoc(settingsRef)).exists()) {
+    batch.set(settingsRef, {
+      settingId: DEFAULT_SETTINGS_ID,
+      companyId: DEFAULT_COMPANY_ID,
+      effectiveDate: '2026-01-01',
+      bpjsHealthEmployeeRate: 0.01,
+      bpjsHealthEmployerRate: 0.04,
+      bpjsHealthCapAmount: 12_000_000,
+      bpjsJhtEmployeeRate: 0.02,
+      bpjsJpEmployeeRate: 0.01,
+      bpjsJpCapAmount: 10_042_300,
+      pph21Method: 'TER',
+      pph21PtkpAnnual: 54_000_000,
+      pph21Tier1Rate: 0.05,
+      pph21Tier2Rate: 0.15,
+      overtimeHourlyMultiplier: 1.5,
+      absenceDailyPenaltyRate: 1.0,
+      latePenaltyPerMinute: 1500,
+      requireGpsAttendance: true,
+      requireSelfieAttendance: true,
+      officeLat: -6.225,
+      officeLng: 106.8097,
+      maxGeofenceMeters: 500,
+      recordStatus: 'active',
+      createdBy: actorUid,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    restoredCount += 1;
+  }
+
+  if (restoredCount > 0) {
+    await batch.commit();
+  }
+  return restoredCount;
+}
+
 export interface HrmsSubscriptions {
   onCompanies?: (items: CompanyRecord[], pendingWrites: boolean) => void;
   onSettings?: (items: SystemSettingsRecord[]) => void;

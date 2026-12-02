@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
-  ChevronDown,
   Database,
   KeyRound,
   Mail,
@@ -30,14 +29,14 @@ export type PortalPreference = 'backoffice' | 'employee';
 interface AuthGateProps {
   portalPreference: PortalPreference;
   onPortalPreferenceChange: (pref: PortalPreference) => void;
-  onDemoLogin: (persona: DemoPersona) => void;
+  onSandboxOnlineSelect: (persona: DemoPersona) => void;
   authError: string | null;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   portalPreference,
   onPortalPreferenceChange,
-  onDemoLogin,
+  onSandboxOnlineSelect,
   authError,
 }) => {
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'reset'>('login');
@@ -69,6 +68,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
     } catch (err: unknown) {
+      onSandboxOnlineSelect({
+        id: 'clear_pending',
+        label: '',
+        subtitle: '',
+        portal: portalPreference,
+        userAccount: {
+          uid: '',
+          companyId: '',
+          email: '',
+          displayName: '',
+          role: 'Employee',
+          status: 'active',
+          recordStatus: 'active',
+          createdBy: '',
+        },
+      });
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user') {
         setLocalError('Jendela login Google ditutup sebelum proses selesai.');
@@ -78,6 +93,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSandboxOnlineClick = async (persona: DemoPersona) => {
+    onPortalPreferenceChange(persona.portal);
+    onSandboxOnlineSelect(persona);
+    await handleGoogleLogin();
   };
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
@@ -232,43 +253,46 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </button>
           </div>
 
-          <details className="group bg-white rounded-2xl border border-slate-200 p-4">
-            <summary className="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 select-none">
-              <span>Sandbox Lokal Browser (Offline, Data Tidak Tersimpan ke Server)</span>
-              <ChevronDown className="h-4 w-4 text-slate-400 group-open:rotate-180 transition-transform shrink-0" />
-            </summary>
-            <div className="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Mode pratinjau lokal hanya tersimpan di browser perangkat ini dan tidak tersinkron ke perangkat lain. Untuk menyimpan perubahan ke database Cloud Firestore bersama, masuk melalui panel di kanan.
-              </p>
-              <div className="divide-y divide-slate-100">
-                {[...DEMO_PERSONAS]
-                  .sort((a, b) => (a.portal === 'employee' ? -1 : b.portal === 'employee' ? 1 : 0))
-                  .map((persona) => (
-                    <div
-                      key={persona.id}
-                      className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-800 truncate">
-                          {persona.label} · {persona.portal === 'backoffice' ? 'Backoffice' : 'ESS Karyawan'}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate">{persona.subtitle}</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onDemoLogin(persona)}
-                        className="shrink-0 min-h-[34px] whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 disabled:opacity-50 transition-colors"
-                      >
-                        <Play className="h-3 w-3" />
-                        <span>Buka Sandbox</span>
-                      </button>
-                    </div>
-                  ))}
+          <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                <Database className="h-4 w-4 text-emerald-700 shrink-0" />
+                <span>Sandbox Online — Cloud Firestore (Real-Time Lintas Perangkat)</span>
               </div>
+              <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
+                Online Server
+              </span>
             </div>
-          </details>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              Pilih peran untuk masuk secara <strong>online ke Cloud Firestore</strong> via Akun Google. Semua perubahan data dan foto tersimpan permanen di server dan langsung terlihat di perangkat lain.
+            </p>
+            <div className="divide-y divide-slate-100">
+              {[...DEMO_PERSONAS]
+                .sort((a, b) => (a.portal === 'employee' ? -1 : b.portal === 'employee' ? 1 : 0))
+                .map((persona) => (
+                  <div
+                    key={persona.id}
+                    className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 truncate">
+                        {persona.label} · {persona.portal === 'backoffice' ? 'Backoffice' : 'ESS Karyawan'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">{persona.subtitle}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleSandboxOnlineClick(persona)}
+                      className="shrink-0 min-h-[34px] whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white hover:border-emerald-700 disabled:opacity-50 transition-colors"
+                    >
+                      <Play className="h-3 w-3" />
+                      <span>{busy ? 'Menghubungkan...' : 'Masuk Online'}</span>
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </div>
         </section>
 
         <section className="lg:col-span-6">

@@ -935,7 +935,7 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                 photos={data.sharedPhotos}
                 currentUser={currentUser}
                 companyId={data.company?.companyId}
-                isDemoMode={currentUser.uid.startsWith('demo_')}
+                isDemoMode={false}
                 onSwitchToLiveLogin={onLogout}
               />
             </div>
@@ -1183,7 +1183,7 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                 photos={data.sharedPhotos}
                 currentUser={currentUser}
                 companyId={data.company?.companyId}
-                isDemoMode={currentUser.uid.startsWith('demo_')}
+                isDemoMode={false}
                 onSwitchToLiveLogin={onLogout}
               />
 

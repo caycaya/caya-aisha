@@ -5,8 +5,8 @@
 
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
-import { MailCheck, RefreshCw, RotateCcw } from 'lucide-react';
-import { auth } from './firebase';
+import { Database, MailCheck, RefreshCw, RotateCcw } from 'lucide-react';
+import { auth, FIREBASE_CONFIG_META } from './firebase';
 import { AuthGate, type PortalPreference } from './components/AuthGate';
 import {
   BackofficeEnterprise,
@@ -17,6 +17,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { demoStore, type DemoPersona } from './services/demoSessionStore';
 import {
+  restoreMissingMasterSeed,
   subscribeHrmsWorkspace,
   syncAuthenticatedUserProfile,
 } from './services/hrmsFirestore';
@@ -39,7 +40,18 @@ import type {
   ShiftRecord,
   SystemSettingsRecord,
   UserAccountRecord,
+  UserRole,
 } from './types/hrms';
+
+const PENDING_SANDBOX_ROLE_KEY = 'kerjapay_pending_sandbox_role';
+const ACTIVE_SANDBOX_ROLE_KEY = 'kerjapay_active_sandbox_role';
+const SANDBOX_ROLES: Array<{ role: UserRole; label: string; portal: PortalPreference }> = [
+  { role: 'Super Admin', label: 'Super Admin', portal: 'backoffice' },
+  { role: 'HR Admin', label: 'HR Admin', portal: 'backoffice' },
+  { role: 'Management', label: 'Management', portal: 'backoffice' },
+  { role: 'Supervisor', label: 'Supervisor', portal: 'backoffice' },
+  { role: 'Employee', label: 'Karyawan (ESS)', portal: 'employee' },
+];
 
 const INITIAL_WORKSPACE: HrmsWorkspaceData = {
   users: [],
@@ -65,14 +77,26 @@ function AppContent() {
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [userAccount, setUserAccount] = useState<UserAccountRecord | null>(null);
   const [linkedEmployee, setLinkedEmployee] = useState<EmployeeRecord | null>(null);
-  const [demoPersona, setDemoPersona] = useState<DemoPersona | null>(() => {
-    const active = demoStore.getActivePersona();
-    return active;
+  const [portalPreference, setPortalPreference] = useState<PortalPreference>('employee');
+  const [sandboxRole, setSandboxRole] = useState<UserRole | null>(() => {
+    try {
+      const saved = window.sessionStorage.getItem(ACTIVE_SANDBOX_ROLE_KEY);
+      if (
+        saved === 'Super Admin' ||
+        saved === 'HR Admin' ||
+        saved === 'Management' ||
+        saved === 'Supervisor' ||
+        saved === 'Employee'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
   });
-  const [portalPreference, setPortalPreference] = useState<PortalPreference>(() => {
-    const active = demoStore.getActivePersona();
-    return active && active.portal === 'backoffice' ? 'employee' : active ? active.portal : 'employee';
-  });
+  const [sandboxNotice, setSandboxNotice] = useState<string | null>(null);
+  const [seedingBusy, setSeedingBusy] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
@@ -81,6 +105,9 @@ function AppContent() {
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
 
   useEffect(() => {
+    // Ensure any previous offline browser demo session is cleared so app stays 100% online.
+    demoStore.logoutDemo();
+
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFbUser(user);
       setAuthError(null);
@@ -88,16 +115,11 @@ function AppContent() {
       if (!user) {
         setUserAccount(null);
         setLinkedEmployee(null);
-        if (!demoStore.getActivePersona()) {
-          setWorkspace(INITIAL_WORKSPACE);
-          setNotifications([]);
-        }
+        setWorkspace(INITIAL_WORKSPACE);
+        setNotifications([]);
         setAuthReady(true);
         return;
       }
-
-      demoStore.logoutDemo();
-      setDemoPersona(null);
 
       if (!user.emailVerified) {
         setUserAccount(null);
@@ -110,7 +132,51 @@ function AppContent() {
         const res = await syncAuthenticatedUserProfile();
         setUserAccount(res.userAccount);
         setLinkedEmployee(res.employee);
-        if (res.userAccount.role === 'Employee') {
+
+        let pendingRole: UserRole | null = null;
+        try {
+          const rawPending = window.sessionStorage.getItem(PENDING_SANDBOX_ROLE_KEY);
+          window.sessionStorage.removeItem(PENDING_SANDBOX_ROLE_KEY);
+          if (
+            rawPending === 'Super Admin' ||
+            rawPending === 'HR Admin' ||
+            rawPending === 'Management' ||
+            rawPending === 'Supervisor' ||
+            rawPending === 'Employee'
+          ) {
+            pendingRole = rawPending;
+          }
+        } catch {
+          pendingRole = null;
+        }
+
+        if (pendingRole) {
+          if (res.userAccount.role === 'Super Admin') {
+            setSandboxRole(pendingRole);
+            try {
+              window.sessionStorage.setItem(ACTIVE_SANDBOX_ROLE_KEY, pendingRole);
+            } catch {
+              // ignore
+            }
+            setPortalPreference(pendingRole === 'Employee' ? 'employee' : 'backoffice');
+            setSandboxNotice(null);
+          } else if (pendingRole === 'Employee') {
+            setSandboxRole(null);
+            setPortalPreference('employee');
+            setSandboxNotice(null);
+          } else if (res.userAccount.role === pendingRole) {
+            setSandboxRole(null);
+            setPortalPreference('backoffice');
+            setSandboxNotice(null);
+          } else {
+            setSandboxRole(null);
+            setPortalPreference(res.userAccount.role === 'Employee' ? 'employee' : 'backoffice');
+            setSandboxNotice(
+              `Akun Anda terhubung online ke Cloud Firestore sebagai ${res.userAccount.role}. Peran Backoffice lain hanya dapat dibuka dari akun Super Admin atau melalui pengaturan RBAC.`
+            );
+          }
+        } else if (res.userAccount.role === 'Employee') {
+          setSandboxRole(null);
           setPortalPreference('employee');
         }
       } catch (err) {
@@ -128,18 +194,18 @@ function AppContent() {
   const liveUserRecord = fbUser
     ? workspace.users.find((u) => u.uid === fbUser.uid)
     : undefined;
-  const subscribedRole = fbUser ? liveUserRecord?.role || userAccount?.role : demoPersona?.userAccount.role;
+  const realRole = liveUserRecord?.role || userAccount?.role;
+  const isRealSuperAdmin = realRole === 'Super Admin';
+  const subscribedRole: UserRole | undefined =
+    isRealSuperAdmin && sandboxRole ? sandboxRole : realRole;
 
   useEffect(() => {
     const isLiveAuth = Boolean(authReady && fbUser && fbUser.emailVerified && userAccount);
-    const isDemoAuth = Boolean(!fbUser && demoPersona);
-    if ((!isLiveAuth && !isDemoAuth) || !subscribedRole) {
+    if (!isLiveAuth || !subscribedRole || !fbUser) {
       return;
     }
 
-    const activeUid = isLiveAuth ? fbUser!.uid : demoPersona!.userAccount.uid;
-
-    const unsubWorkspace = subscribeHrmsWorkspace(subscribedRole, activeUid, {
+    const unsubWorkspace = subscribeHrmsWorkspace(subscribedRole, fbUser.uid, {
       onCompanies: (items: CompanyRecord[], pending: boolean) =>
         setWorkspace((prev) => ({ ...prev, company: items[0], hasPendingWrites: pending })),
       onSettings: (items: SystemSettingsRecord[]) =>
@@ -186,20 +252,61 @@ function AppContent() {
     return () => {
       unsubWorkspace();
     };
-  }, [authReady, fbUser, userAccount, demoPersona, subscribedRole]);
+  }, [authReady, fbUser, userAccount, subscribedRole]);
 
-  const handleDemoLogin = (persona: DemoPersona) => {
-    const active = demoStore.loginDemo(persona.id);
-    setDemoPersona(active);
-    setPortalPreference(
-      portalPreference === 'backoffice' && active.portal === 'backoffice' ? 'backoffice' : 'employee'
-    );
-    setAuthError(null);
+  const handleSandboxOnlineSelect = (persona: DemoPersona) => {
+    try {
+      if (persona.id === 'clear_pending') {
+        window.sessionStorage.removeItem(PENDING_SANDBOX_ROLE_KEY);
+      } else {
+        window.sessionStorage.setItem(PENDING_SANDBOX_ROLE_KEY, persona.userAccount.role);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSwitchSandboxRole = (targetRole: UserRole, targetPortal: PortalPreference) => {
+    if (!isRealSuperAdmin) return;
+    setSandboxRole(targetRole);
+    setPortalPreference(targetPortal);
+    setSandboxNotice(null);
+    try {
+      window.sessionStorage.setItem(ACTIVE_SANDBOX_ROLE_KEY, targetRole);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRestoreSeed = async () => {
+    if (!fbUser || !isRealSuperAdmin) return;
+    setSeedingBusy(true);
+    try {
+      const count = await restoreMissingMasterSeed(fbUser.uid, fbUser.email || '');
+      setSandboxNotice(
+        count > 0
+          ? `${count} data master awal yang kosong berhasil dipulihkan ke Cloud Firestore.`
+          : 'Semua data master awal sudah tersedia dan sinkron di Cloud Firestore.'
+      );
+    } catch (err) {
+      setSandboxNotice(
+        err instanceof Error ? err.message : 'Gagal menyinkronkan data awal ke Cloud Firestore.'
+      );
+    } finally {
+      setSeedingBusy(false);
+    }
   };
 
   const handleLogout = async () => {
     demoStore.logoutDemo();
-    setDemoPersona(null);
+    setSandboxRole(null);
+    setSandboxNotice(null);
+    try {
+      window.sessionStorage.removeItem(PENDING_SANDBOX_ROLE_KEY);
+      window.sessionStorage.removeItem(ACTIVE_SANDBOX_ROLE_KEY);
+    } catch {
+      // ignore
+    }
     setWorkspace(INITIAL_WORKSPACE);
     setNotifications([]);
     if (auth.currentUser) {
@@ -212,7 +319,7 @@ function AppContent() {
       <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
         <div className="bg-white rounded-2xl border border-slate-200 px-6 py-5 text-sm text-slate-700 flex items-center gap-3">
           <RefreshCw className="h-4 w-4 animate-spin text-emerald-700" />
-          <span>Menghubungkan ke database terpusat KerjaPay HRM...</span>
+          <span>Menghubungkan ke Cloud Firestore KerjaPay HRM...</span>
         </div>
       </div>
     );
@@ -269,30 +376,28 @@ function AppContent() {
     );
   }
 
-  const baseAccount = userAccount || (!fbUser ? demoPersona?.userAccount || null : null);
-  const activeUid = fbUser?.uid || demoPersona?.userAccount.uid || '';
-  const activeAccount =
-    (activeUid ? workspace.users.find((u) => u.uid === activeUid) : undefined) || baseAccount;
-  const isDemoMode = !fbUser && Boolean(demoPersona);
+  const activeUid = fbUser?.uid || '';
+  const baseAccount =
+    (activeUid ? workspace.users.find((u) => u.uid === activeUid) : undefined) || userAccount;
 
-  if (!activeAccount || !activeUid) {
+  if (!baseAccount || !activeUid || !fbUser) {
     return (
       <AuthGate
         portalPreference={portalPreference}
         onPortalPreferenceChange={setPortalPreference}
-        onDemoLogin={handleDemoLogin}
+        onSandboxOnlineSelect={handleSandboxOnlineSelect}
         authError={authError}
       />
     );
   }
 
-  if (activeAccount.status !== 'active') {
+  if (baseAccount.status !== 'active') {
     return (
       <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
           <h1 className="text-lg font-bold text-slate-900">Akun Dinonaktifkan</h1>
           <p className="text-sm text-slate-600">
-            Akun Anda ({activeAccount.email}) sedang berstatus tidak aktif. Hubungi Super Admin untuk
+            Akun Anda ({baseAccount.email}) sedang berstatus tidak aktif. Hubungi Super Admin untuk
             mengaktifkan akses kembali.
           </p>
           <button
@@ -307,6 +412,13 @@ function AppContent() {
     );
   }
 
+  const effectiveRole: UserRole =
+    isRealSuperAdmin && sandboxRole ? sandboxRole : baseAccount.role;
+  const activeAccount: UserAccountRecord = {
+    ...baseAccount,
+    role: effectiveRole,
+  };
+
   const canOpenBackoffice =
     activeAccount.role === 'Super Admin' ||
     activeAccount.role === 'HR Admin' ||
@@ -318,37 +430,68 @@ function AppContent() {
       (e) => e.uid === activeUid || e.employeeId === activeAccount.employeeId
     ) || linkedEmployee;
 
-  const demoBanner = isDemoMode ? (
-    <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2 text-xs text-amber-950">
-      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-        <span className="font-medium">
-          Mode Demo Pratinjau · {activeAccount.displayName} ({activeAccount.role}) · Data tersimpan lokal di browser
-        </span>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => demoStore.resetDemoData()}
-            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>Reset Data Demo</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-          >
-            Keluar ke Login Live
-          </button>
+  const onlineSandboxBar =
+    isRealSuperAdmin || sandboxNotice ? (
+      <div className="bg-emerald-950 text-emerald-50 border-b border-emerald-900 px-4 sm:px-6 py-2 text-xs">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <Database className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+            <span className="font-medium truncate">
+              Sandbox Online · Cloud Firestore ({FIREBASE_CONFIG_META.projectId}) · Peran Aktif:{' '}
+              <strong>{activeAccount.role}</strong>
+            </span>
+          </div>
+
+          {isRealSuperAdmin && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {SANDBOX_ROLES.map((item) => {
+                const active = activeAccount.role === item.role;
+                return (
+                  <button
+                    key={item.role}
+                    type="button"
+                    onClick={() => handleSwitchSandboxRole(item.role, item.portal)}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-emerald-900/70 text-emerald-100 hover:bg-emerald-800'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                disabled={seedingBusy}
+                onClick={handleRestoreSeed}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-emerald-900/60 px-2.5 py-1 text-[11px] font-medium text-emerald-100 hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <RotateCcw className={`h-3 w-3 ${seedingBusy ? 'animate-spin' : ''}`} />
+                <span>{seedingBusy ? 'Memulihkan...' : 'Sinkronkan Data Awal'}</span>
+              </button>
+            </div>
+          )}
         </div>
+        {sandboxNotice && (
+          <div className="max-w-7xl mx-auto mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-emerald-900/80 px-3 py-1.5 text-[11px] text-emerald-100">
+            <span>{sandboxNotice}</span>
+            <button
+              type="button"
+              onClick={() => setSandboxNotice(null)}
+              className="font-semibold underline shrink-0"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
       </div>
-    </div>
-  ) : null;
+    ) : null;
 
   if (canOpenBackoffice && portalPreference === 'backoffice') {
     return (
       <>
-        {demoBanner}
+        {onlineSandboxBar}
         <BackofficeEnterprise
           currentUser={activeAccount}
           data={workspace}
@@ -366,7 +509,7 @@ function AppContent() {
 
   return (
     <>
-      {demoBanner}
+      {onlineSandboxBar}
       <EmployeeFirebasePortal
         currentUser={activeAccount}
         employee={resolvedEmployee}
@@ -387,7 +530,7 @@ function AppContent() {
         sharedPhotos={workspace.sharedPhotos}
         hasPendingWrites={workspace.hasPendingWrites}
         lastSyncedAt={workspace.lastSyncedAt}
-        isDemoMode={isDemoMode}
+        isDemoMode={false}
         canOpenBackoffice={canOpenBackoffice}
         onSwitchToBackoffice={() => setPortalPreference('backoffice')}
         onLogout={handleLogout}
