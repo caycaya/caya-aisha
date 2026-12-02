@@ -103,6 +103,9 @@ describe('RBAC Permission Matrix Enforcement', () => {
     expect(hasPermission('Super Admin', 'users', 'delete')).toBe(true);
 
     expect(hasPermission('HR Admin', 'employees', 'create')).toBe(true);
+    expect(hasPermission('HR Admin', 'employees', 'delete')).toBe(true);
+    expect(hasPermission('HR Admin', 'attendance', 'delete')).toBe(true);
+    expect(hasPermission('HR Admin', 'payroll', 'delete')).toBe(true);
     expect(hasPermission('HR Admin', 'settings', 'edit')).toBe(false);
 
     expect(hasPermission('Management', 'payroll', 'approve')).toBe(true);
@@ -251,7 +254,128 @@ describe('Instant Demo Accounts & Local Sandbox Store', () => {
       actorRole: 'HR Admin',
     });
     expect(payrollId).toMatch(/^pay_/);
+
+    // Verify HR Admin full CRUD: manual attendance + delete, department create/delete, payroll delete
+    demoStore.saveManualAttendance({
+      employee: hrSnap.employees[0],
+      workDate: '2026-12-01',
+      clockInTime: '08:15',
+      clockOutTime: '17:15',
+      status: 'Present',
+      lateMinutes: 0,
+      actorRole: 'HR Admin',
+    });
+    const manualAttId = `${hrSnap.employees[0].employeeId}_2026-12-01`;
+    expect(demoStore.getSnapshot('HR Admin', 'demo_uid_hr').attendance.some((a) => a.attendanceId === manualAttId)).toBe(true);
+    demoStore.deleteAttendance(manualAttId, 'HR Admin');
+    expect(demoStore.getSnapshot('HR Admin', 'demo_uid_hr').attendance.some((a) => a.attendanceId === manualAttId)).toBe(false);
+
+    demoStore.saveDepartment(
+      {
+        departmentId: 'dept_temp_qa',
+        companyId: hrSnap.company.companyId,
+        code: 'QA',
+        name: 'Quality Assurance',
+        headEmployeeId: '',
+        description: 'Uji tambah/hapus departemen',
+      },
+      true,
+      'HR Admin'
+    );
+    expect(demoStore.getSnapshot('HR Admin', 'demo_uid_hr').departments.some((d) => d.departmentId === 'dept_temp_qa')).toBe(true);
+    demoStore.deleteDepartment('dept_temp_qa', 'Quality Assurance', 'HR Admin');
+    expect(demoStore.getSnapshot('HR Admin', 'demo_uid_hr').departments.some((d) => d.departmentId === 'dept_temp_qa')).toBe(false);
+
+    const createdRun = demoStore.getSnapshot('HR Admin', 'demo_uid_hr').payrollRuns.find((r) => r.payrollId === payrollId)!;
+    demoStore.deletePayroll(createdRun, 'HR Admin');
+    expect(demoStore.getSnapshot('HR Admin', 'demo_uid_hr').payrollRuns.some((r) => r.payrollId === payrollId)).toBe(false);
+
+    demoStore.logoutDemo();
+    demoStore.resetDemoData();
+  });
+
+  it('supports employee self-profile update and edit/delete on Pending leave and overtime requests', () => {
+    demoStore.resetDemoData();
+    demoStore.loginDemo('demo_uid_emp');
+    const initial = demoStore.getSnapshot('Employee', 'demo_uid_emp');
+    const emp = initial.employees[0];
+
+    demoStore.updateOwnProfile({
+      uid: 'demo_uid_emp',
+      displayName: 'Budi Santoso Updated',
+      employeeId: emp.employeeId,
+      phone: '081234567890',
+      address: 'Jl. Gatot Subroto No. 10',
+    });
+    const afterProfile = demoStore.getSnapshot('Employee', 'demo_uid_emp');
+    expect(afterProfile.employees[0].phone).toBe('081234567890');
+
+    demoStore.submitLeave({
+      employee: afterProfile.employees[0],
+      leaveType: 'Personal',
+      startDate: '2026-12-10',
+      endDate: '2026-12-11',
+      totalDays: 2,
+      reason: 'Acara keluarga awal',
+    });
+    const createdLeave = demoStore
+      .getSnapshot('Employee', 'demo_uid_emp')
+      .leaves.find((l) => l.reason === 'Acara keluarga awal')!;
+    expect(createdLeave).toBeDefined();
+
+    demoStore.updateLeave({
+      leaveRequestId: createdLeave.leaveRequestId,
+      leaveType: 'Annual',
+      startDate: '2026-12-10',
+      endDate: '2026-12-12',
+      totalDays: 3,
+      reason: 'Acara keluarga diperbarui',
+    });
+    const editedLeave = demoStore
+      .getSnapshot('Employee', 'demo_uid_emp')
+      .leaves.find((l) => l.leaveRequestId === createdLeave.leaveRequestId)!;
+    expect(editedLeave.totalDays).toBe(3);
+    expect(editedLeave.reason).toBe('Acara keluarga diperbarui');
+
+    demoStore.deleteLeave(createdLeave.leaveRequestId, 'Employee');
+    expect(
+      demoStore
+        .getSnapshot('Employee', 'demo_uid_emp')
+        .leaves.some((l) => l.leaveRequestId === createdLeave.leaveRequestId)
+    ).toBe(false);
+
+    demoStore.submitOvertime({
+      employee: afterProfile.employees[0],
+      overtimeDate: '2026-12-09',
+      startTime: '18:00',
+      endTime: '20:00',
+      durationHours: 2,
+      reason: 'Rilis malam',
+    });
+    const createdOt = demoStore
+      .getSnapshot('Employee', 'demo_uid_emp')
+      .overtime.find((o) => o.reason === 'Rilis malam')!;
+    demoStore.updateOvertime({
+      overtimeId: createdOt.overtimeId,
+      overtimeDate: '2026-12-09',
+      startTime: '18:00',
+      endTime: '21:00',
+      durationHours: 3,
+      reason: 'Rilis malam & verifikasi',
+    });
+    const editedOt = demoStore
+      .getSnapshot('Employee', 'demo_uid_emp')
+      .overtime.find((o) => o.overtimeId === createdOt.overtimeId)!;
+    expect(editedOt.durationHours).toBe(3);
+    demoStore.deleteOvertime(createdOt.overtimeId, 'Employee');
+    expect(
+      demoStore
+        .getSnapshot('Employee', 'demo_uid_emp')
+        .overtime.some((o) => o.overtimeId === createdOt.overtimeId)
+    ).toBe(false);
+
     demoStore.logoutDemo();
     demoStore.resetDemoData();
   });
 });
+

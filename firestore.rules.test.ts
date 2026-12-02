@@ -92,4 +92,15 @@ describe('Firestore Security Rules — Dirty Dozen Guard Verification', () => {
     expect(rulesText).toContain("allow list: if isSignedIn() && resource.data.recordStatus == 'active';");
     expect(rulesText).toContain('incoming().uid == request.auth.uid && incoming().clockInAt == request.time');
   });
+
+  it('13. Supports safe online CRUD: employee self-profile, Pending leave/overtime edit & delete, and HR Admin non-Paid deletes', () => {
+    expect(rulesText).toContain("affectedKeys().hasOnly(['phone', 'address', 'updatedAt'])");
+    expect(rulesText).toContain("affectedKeys().hasOnly(['leaveType', 'startDate', 'endDate', 'totalDays', 'reason', 'updatedAt'])");
+    expect(rulesText).toContain("affectedKeys().hasOnly(['overtimeDate', 'startTime', 'endTime', 'durationHours', 'reason', 'updatedAt'])");
+    expect(rulesText).toContain("allow delete: if isValidId(leaveRequestId) && (isHRAdmin() || (isSignedIn() && existing().uid == request.auth.uid && existing().status == 'Pending'));");
+    expect(rulesText).toContain("allow delete: if isValidId(overtimeId) && (isHRAdmin() || (isSignedIn() && existing().uid == request.auth.uid && existing().status == 'Pending'));");
+    expect(rulesText).toContain("allow delete: if isValidId(payrollId) && isHRAdmin() && existing().status != 'Paid';");
+    expect(rulesText).toContain("allow delete: if isValidId(payslipId) && isHRAdmin() && existing().workflowStatus != 'Paid';");
+  });
 });
+

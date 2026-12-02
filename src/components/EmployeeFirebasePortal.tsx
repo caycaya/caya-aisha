@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Camera,
   Clock,
+  Edit3,
   ExternalLink,
   FileText,
   Home,
@@ -15,12 +16,16 @@ import {
   Receipt,
   Search,
   Smartphone,
+  Trash2,
   User,
   Users,
+  X,
 } from 'lucide-react';
 import { auth } from '../firebase';
 import {
   acknowledgePerformanceReview,
+  deleteLeaveRequestRecord,
+  deleteOvertimeRequestRecord,
   markNotificationRead,
   requestAttendanceCorrection,
   submitClockIn,
@@ -28,6 +33,9 @@ import {
   submitLeaveRequest,
   submitOvertimeRequest,
   toJsDate,
+  updateLeaveRequestRecord,
+  updateOvertimeRequestRecord,
+  updateOwnProfileRecord,
   uploadSharedPhoto,
 } from '../services/hrmsFirestore';
 import type {
@@ -143,18 +151,34 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
     [nowMs]
   );
 
-  // Leave form
+  // Leave form (supports create & edit Pending)
   const [leaveType, setLeaveType] = useState<LeaveRequestRecord['leaveType']>('Annual');
   const [leaveStart, setLeaveStart] = useState(getTodayISO());
   const [leaveEnd, setLeaveEnd] = useState(getTodayISO());
   const [leaveReason, setLeaveReason] = useState('');
+  const [editingLeaveId, setEditingLeaveId] = useState<string | null>(null);
+  const [confirmDeleteLeaveId, setConfirmDeleteLeaveId] = useState<string | null>(null);
 
-  // Overtime form
+  // Overtime form (supports create & edit Pending)
   const [otDate, setOtDate] = useState(getTodayISO());
   const [otStart, setOtStart] = useState('18:00');
   const [otEnd, setOtEnd] = useState('20:00');
   const [otHours, setOtHours] = useState('2');
   const [otReason, setOtReason] = useState('');
+  const [editingOtId, setEditingOtId] = useState<string | null>(null);
+  const [confirmDeleteOtId, setConfirmDeleteOtId] = useState<string | null>(null);
+
+  // Self-service profile edit
+  const [profileName, setProfileName] = useState(currentUser.displayName);
+  const [profilePhone, setProfilePhone] = useState(employee?.phone || '');
+  const [profileAddress, setProfileAddress] = useState(employee?.address || '');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    setProfileName(currentUser.displayName);
+    setProfilePhone(employee?.phone || '');
+    setProfileAddress(employee?.address || '');
+  }, [currentUser.displayName, employee?.phone, employee?.address]);
 
   // Change password state
   const [newPassword, setNewPassword] = useState('');
@@ -353,32 +377,179 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
   const handleLeaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeEmp) return;
+    setFeedback(null);
     const totalDays = Math.max(1, diffDaysInclusive(leaveStart, leaveEnd));
-    await submitLeaveRequest({
-      employee: activeEmp,
-      leaveType,
-      startDate: leaveStart,
-      endDate: leaveEnd,
-      totalDays,
-      reason: leaveReason,
-    });
+    try {
+      if (editingLeaveId) {
+        await updateLeaveRequestRecord({
+          leaveRequestId: editingLeaveId,
+          leaveType,
+          startDate: leaveStart,
+          endDate: leaveEnd,
+          totalDays,
+          reason: leaveReason,
+        });
+        setEditingLeaveId(null);
+        setLeaveReason('');
+        setFeedback({ type: 'ok', text: `Pengajuan cuti (${totalDays} hari) berhasil diperbarui.` });
+      } else {
+        await submitLeaveRequest({
+          employee: activeEmp,
+          leaveType,
+          startDate: leaveStart,
+          endDate: leaveEnd,
+          totalDays,
+          reason: leaveReason,
+        });
+        setLeaveReason('');
+        setFeedback({ type: 'ok', text: `Pengajuan cuti (${totalDays} hari) berhasil dikirim.` });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengajuan cuti.',
+      });
+    }
+  };
+
+  const handleStartEditLeave = (lv: LeaveRequestRecord) => {
+    setEditingLeaveId(lv.leaveRequestId);
+    setLeaveType(lv.leaveType);
+    setLeaveStart(lv.startDate);
+    setLeaveEnd(lv.endDate);
+    setLeaveReason(lv.reason);
+  };
+
+  const handleCancelEditLeave = () => {
+    setEditingLeaveId(null);
+    setLeaveType('Annual');
+    setLeaveStart(getTodayISO());
+    setLeaveEnd(getTodayISO());
     setLeaveReason('');
-    setFeedback({ type: 'ok', text: `Pengajuan cuti (${totalDays} hari) berhasil dikirim.` });
+  };
+
+  const handleDeleteLeave = async (leaveRequestId: string) => {
+    setFeedback(null);
+    try {
+      await deleteLeaveRequestRecord(leaveRequestId, currentUser.role);
+      if (editingLeaveId === leaveRequestId) handleCancelEditLeave();
+      setConfirmDeleteLeaveId(null);
+      setFeedback({ type: 'ok', text: 'Pengajuan cuti berhasil dibatalkan dan dihapus.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus pengajuan cuti.',
+      });
+    }
   };
 
   const handleOvertimeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeEmp) return;
-    await submitOvertimeRequest({
-      employee: activeEmp,
-      overtimeDate: otDate,
-      startTime: otStart,
-      endTime: otEnd,
-      durationHours: Number(otHours) || 1,
-      reason: otReason,
-    });
+    setFeedback(null);
+    try {
+      if (editingOtId) {
+        await updateOvertimeRequestRecord({
+          overtimeId: editingOtId,
+          overtimeDate: otDate,
+          startTime: otStart,
+          endTime: otEnd,
+          durationHours: Number(otHours) || 1,
+          reason: otReason,
+        });
+        setEditingOtId(null);
+        setOtReason('');
+        setFeedback({ type: 'ok', text: 'Pengajuan lembur berhasil diperbarui.' });
+      } else {
+        await submitOvertimeRequest({
+          employee: activeEmp,
+          overtimeDate: otDate,
+          startTime: otStart,
+          endTime: otEnd,
+          durationHours: Number(otHours) || 1,
+          reason: otReason,
+        });
+        setOtReason('');
+        setFeedback({ type: 'ok', text: 'Pengajuan lembur berhasil dikirim ke supervisor.' });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengajuan lembur.',
+      });
+    }
+  };
+
+  const handleStartEditOvertime = (ot: OvertimeRequestRecord) => {
+    setEditingOtId(ot.overtimeId);
+    setOtDate(ot.overtimeDate);
+    setOtStart(ot.startTime);
+    setOtEnd(ot.endTime);
+    setOtHours(String(ot.durationHours));
+    setOtReason(ot.reason);
+  };
+
+  const handleCancelEditOvertime = () => {
+    setEditingOtId(null);
+    setOtDate(getTodayISO());
+    setOtStart('18:00');
+    setOtEnd('20:00');
+    setOtHours('2');
     setOtReason('');
-    setFeedback({ type: 'ok', text: 'Pengajuan lembur berhasil dikirim ke supervisor.' });
+  };
+
+  const handleDeleteOvertime = async (overtimeId: string) => {
+    setFeedback(null);
+    try {
+      await deleteOvertimeRequestRecord(overtimeId, currentUser.role);
+      if (editingOtId === overtimeId) handleCancelEditOvertime();
+      setConfirmDeleteOtId(null);
+      setFeedback({ type: 'ok', text: 'Pengajuan lembur berhasil dibatalkan dan dihapus.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus pengajuan lembur.',
+      });
+    }
+  };
+
+  const handleRequestCorrection = async (attendanceId: string) => {
+    setFeedback(null);
+    try {
+      await requestAttendanceCorrection(
+        attendanceId,
+        'Permohonan koreksi jam presensi oleh karyawan'
+      );
+      setFeedback({ type: 'ok', text: 'Permohonan koreksi presensi dikirim ke atasan/HR.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengirim permohonan koreksi.',
+      });
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    setFeedback(null);
+    try {
+      await updateOwnProfileRecord({
+        uid: currentUser.uid,
+        displayName: profileName,
+        employeeId: employee?.employeeId,
+        phone: profilePhone,
+        address: profileAddress,
+      });
+      setFeedback({ type: 'ok', text: 'Profil & kontak Anda berhasil diperbarui ke database.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui profil.',
+      });
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -967,12 +1138,7 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                           {mine && a.correctionStatus === 'None' ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                requestAttendanceCorrection(
-                                  a.attendanceId,
-                                  'Permohonan koreksi jam presensi oleh karyawan'
-                                )
-                              }
+                              onClick={() => handleRequestCorrection(a.attendanceId)}
                               className="px-2 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
                             >
                               Ajukan Koreksi
@@ -1003,11 +1169,25 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
         {tab === 'cuti' && (
           <div className={isPhoneLayout ? 'space-y-4' : 'grid grid-cols-1 lg:grid-cols-2 gap-5'}>
             <form onSubmit={handleLeaveSubmit} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3.5">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">Pengajuan Cuti Baru</h2>
-                <p className="text-xs text-slate-500">
-                  Sisa kuota cuti tahunan: <strong className="font-mono">{myBalance?.annualRemaining ?? 12} hari</strong>
-                </p>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    {editingLeaveId ? 'Ubah Pengajuan Cuti (Pending)' : 'Pengajuan Cuti Baru'}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Sisa kuota cuti tahunan: <strong className="font-mono">{myBalance?.annualRemaining ?? 12} hari</strong>
+                  </p>
+                </div>
+                {editingLeaveId && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEditLeave}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Batal Edit</span>
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-1 gap-2.5">
                 <select
@@ -1051,34 +1231,95 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                 disabled={!activeEmp}
                 className="w-full min-h-[44px] rounded-xl bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
               >
-                Kirim Pengajuan Cuti
+                {editingLeaveId ? 'Simpan Perubahan Cuti' : 'Kirim Pengajuan Cuti'}
               </button>
 
               <div className="border-t border-slate-100 pt-3 space-y-2">
                 <h3 className="text-xs font-semibold text-slate-700">Riwayat Cuti</h3>
-                {leaves.map((lv) => (
-                  <div key={lv.leaveRequestId} className="rounded-xl border border-slate-100 p-2.5 text-xs flex justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-slate-900">
-                        {lv.leaveType} · {lv.totalDays} hari
-                      </p>
-                      <p className="text-slate-500 font-mono">
-                        {formatDateDMY(lv.startDate)} – {formatDateDMY(lv.endDate)}
-                      </p>
-                      {lv.rejectionReason && (
-                        <p className="text-rose-700 mt-0.5">Alasan tolak: {lv.rejectionReason}</p>
-                      )}
+                {leaves.map((lv) => {
+                  const isOwnPending =
+                    lv.status === 'Pending' &&
+                    (lv.uid === currentUser.uid || lv.employeeId === activeEmp.employeeId);
+                  return (
+                    <div key={lv.leaveRequestId} className="rounded-xl border border-slate-100 p-2.5 text-xs flex justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">
+                          {lv.leaveType} · {lv.totalDays} hari
+                        </p>
+                        <p className="text-slate-500 font-mono">
+                          {formatDateDMY(lv.startDate)} – {formatDateDMY(lv.endDate)}
+                        </p>
+                        <p className="text-slate-600 truncate mt-0.5">{lv.reason}</p>
+                        {lv.rejectionReason && (
+                          <p className="text-rose-700 mt-0.5">Alasan tolak: {lv.rejectionReason}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <span className="font-semibold text-slate-800">{lv.status}</span>
+                        {isOwnPending && (
+                          confirmDeleteLeaveId === lv.leaveRequestId ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteLeave(lv.leaveRequestId)}
+                                className="rounded bg-rose-700 px-2 py-0.5 text-[11px] font-semibold text-white"
+                              >
+                                Ya
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteLeaveId(null)}
+                                className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-700"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditLeave(lv)}
+                                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-slate-700 hover:text-slate-950"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                <span>Ubah</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteLeaveId(lv.leaveRequestId)}
+                                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-rose-700 hover:text-rose-900"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Hapus</span>
+                              </button>
+                            </div>
+                          )
+                        )}
+                      </div>
                     </div>
-                    <span className="font-semibold text-slate-800">{lv.status}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </form>
 
             <form onSubmit={handleOvertimeSubmit} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3.5">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">Pengajuan Lembur (Overtime)</h2>
-                <p className="text-xs text-slate-500">Lembur yang disetujui otomatis dihitung ke payroll.</p>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    {editingOtId ? 'Ubah Pengajuan Lembur (Pending)' : 'Pengajuan Lembur (Overtime)'}
+                  </h2>
+                  <p className="text-xs text-slate-500">Lembur yang disetujui otomatis dihitung ke payroll.</p>
+                </div>
+                {editingOtId && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEditOvertime}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Batal Edit</span>
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <input
@@ -1126,22 +1367,68 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                 disabled={!activeEmp}
                 className="w-full min-h-[44px] rounded-xl bg-emerald-700 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
-                Ajukan Lembur
+                {editingOtId ? 'Simpan Perubahan Lembur' : 'Ajukan Lembur'}
               </button>
 
               <div className="border-t border-slate-100 pt-3 space-y-2">
                 <h3 className="text-xs font-semibold text-slate-700">Riwayat Lembur</h3>
-                {overtime.map((ot) => (
-                  <div key={ot.overtimeId} className="rounded-xl border border-slate-100 p-2.5 text-xs flex justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-slate-900 font-mono">
-                        {formatDateDMY(ot.overtimeDate)} · {ot.durationHours} jam
-                      </p>
-                      <p className="text-slate-500">{ot.reason}</p>
+                {overtime.map((ot) => {
+                  const isOwnPending =
+                    ot.status === 'Pending' &&
+                    (ot.uid === currentUser.uid || ot.employeeId === activeEmp.employeeId);
+                  return (
+                    <div key={ot.overtimeId} className="rounded-xl border border-slate-100 p-2.5 text-xs flex justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 font-mono">
+                          {formatDateDMY(ot.overtimeDate)} · {ot.durationHours} jam
+                        </p>
+                        <p className="text-slate-500 truncate">{ot.reason}</p>
+                      </div>
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <span className="font-semibold text-slate-800">{ot.status}</span>
+                        {isOwnPending && (
+                          confirmDeleteOtId === ot.overtimeId ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteOvertime(ot.overtimeId)}
+                                className="rounded bg-rose-700 px-2 py-0.5 text-[11px] font-semibold text-white"
+                              >
+                                Ya
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteOtId(null)}
+                                className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-700"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditOvertime(ot)}
+                                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-slate-700 hover:text-slate-950"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                <span>Ubah</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteOtId(ot.overtimeId)}
+                                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-rose-700 hover:text-rose-900"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Hapus</span>
+                              </button>
+                            </div>
+                          )
+                        )}
+                      </div>
                     </div>
-                    <span className="font-semibold text-slate-800">{ot.status}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </form>
           </div>
@@ -1240,27 +1527,74 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
               </div>
             </div>
 
-            <form onSubmit={handleChangePassword} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-              <h2 className="text-sm font-semibold text-slate-900">Keamanan Akun &amp; Kata Sandi</h2>
-              <p className="text-xs text-slate-500">
-                Ubah kata sandi akun Firebase Authentication Anda secara langsung.
-              </p>
-              <input
-                type="password"
-                minLength={6}
-                required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Kata sandi baru (minimal 6 karakter)"
-                className="w-full min-h-[42px] rounded-xl border border-slate-200 px-3.5 text-sm"
-              />
-              <button
-                type="submit"
-                className="min-h-[42px] px-5 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                Perbarui Kata Sandi
-              </button>
-            </form>
+            <div className="space-y-4">
+              <form onSubmit={handleSaveProfile} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                <h2 className="text-sm font-semibold text-slate-900">Ubah Profil &amp; Kontak Saya</h2>
+                <p className="text-xs text-slate-500">
+                  Perubahan nama tampilan, nomor telepon, dan alamat langsung tersimpan ke Cloud Firestore.
+                </p>
+                <div className="space-y-2.5 text-xs">
+                  <div>
+                    <label className="block text-slate-600 mb-1">Nama Tampilan</label>
+                    <input
+                      required
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      placeholder="Nama lengkap"
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">Nomor Telepon / WhatsApp</label>
+                    <input
+                      value={profilePhone}
+                      onChange={(e) => setProfilePhone(e.target.value)}
+                      placeholder="08xxxxxxxxxx"
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">Alamat Domisili</label>
+                    <textarea
+                      rows={2}
+                      value={profileAddress}
+                      onChange={(e) => setProfileAddress(e.target.value)}
+                      placeholder="Alamat tempat tinggal saat ini..."
+                      className="w-full rounded-xl border border-slate-200 p-3 text-sm"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="min-h-[40px] px-5 rounded-xl bg-emerald-700 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                >
+                  {savingProfile ? 'Menyimpan...' : 'Simpan Profil Saya'}
+                </button>
+              </form>
+
+              <form onSubmit={handleChangePassword} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                <h2 className="text-sm font-semibold text-slate-900">Keamanan Akun &amp; Kata Sandi</h2>
+                <p className="text-xs text-slate-500">
+                  Ubah kata sandi akun Firebase Authentication Anda secara langsung.
+                </p>
+                <input
+                  type="password"
+                  minLength={6}
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Kata sandi baru (minimal 6 karakter)"
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 px-3.5 text-sm"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[42px] px-5 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  Perbarui Kata Sandi
+                </button>
+              </form>
+            </div>
           </div>
         )}
       </main>

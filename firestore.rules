@@ -99,6 +99,8 @@ service cloud.firestore {
         && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 40
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
         && data.email is string && data.email.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
         && data.departmentId is string && data.departmentId.size() >= 1 && data.departmentId.size() <= 64
         && data.positionId is string && data.positionId.size() >= 1 && data.positionId.size() <= 64
         && data.employmentType in ['Full-Time', 'Contract', 'Probation', 'Intern']
@@ -420,8 +422,9 @@ service cloud.firestore {
         && (
           isHRAdmin()
           || (isSignedIn() && existing().uid == '' && existing().email == request.auth.token.email && incoming().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'updatedAt']))
+          || (isSignedIn() && existing().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'address', 'updatedAt']))
         );
-      allow delete: if isValidId(employeeId) && isSuperAdmin();
+      allow delete: if isValidId(employeeId) && isHRAdmin();
     }
 
     // 4. Departments
@@ -436,7 +439,7 @@ service cloud.firestore {
         && incoming().departmentId == existing().departmentId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(departmentId) && isSuperAdmin();
+      allow delete: if isValidId(departmentId) && isHRAdmin();
     }
 
     // 5. Positions
@@ -451,7 +454,7 @@ service cloud.firestore {
         && incoming().positionId == existing().positionId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(positionId) && isSuperAdmin();
+      allow delete: if isValidId(positionId) && isHRAdmin();
     }
 
     // 6. Attendance (Composite ID {employeeId}_{workDate} prevents duplicates; readable across employees)
@@ -474,7 +477,7 @@ service cloud.firestore {
           isHRAdmin()
           || (isSignedIn() && existing().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['clockOutAt', 'clockOutLat', 'clockOutLng', 'clockOutSelfie', 'workMinutes', 'correctionStatus', 'correctionReason', 'updatedAt']))
         );
-      allow delete: if isValidId(attendanceId) && isSuperAdmin();
+      allow delete: if isValidId(attendanceId) && isHRAdmin();
     }
 
     // 7. Leave Requests
@@ -496,8 +499,9 @@ service cloud.firestore {
           isSuperAdmin()
           || ((isHRAdmin() || isSupervisor()) && existing().status == 'Pending' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedBy', 'reviewedAt', 'updatedAt']))
           || (isSignedIn() && existing().uid == request.auth.uid && existing().status == 'Pending' && incoming().status == 'Cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          || (isSignedIn() && existing().uid == request.auth.uid && existing().status == 'Pending' && incoming().status == 'Pending' && incoming().diff(existing()).affectedKeys().hasOnly(['leaveType', 'startDate', 'endDate', 'totalDays', 'reason', 'updatedAt']))
         );
-      allow delete: if isValidId(leaveRequestId) && isSuperAdmin();
+      allow delete: if isValidId(leaveRequestId) && (isHRAdmin() || (isSignedIn() && existing().uid == request.auth.uid && existing().status == 'Pending'));
     }
 
     // 8. Leave Balances
@@ -513,7 +517,7 @@ service cloud.firestore {
         && incoming().employeeId == existing().employeeId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(balanceId) && isSuperAdmin();
+      allow delete: if isValidId(balanceId) && isHRAdmin();
     }
 
     // 9. Shifts
@@ -528,7 +532,7 @@ service cloud.firestore {
         && incoming().shiftId == existing().shiftId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(shiftId) && isSuperAdmin();
+      allow delete: if isValidId(shiftId) && isHRAdmin();
     }
 
     // 10. Overtime Requests
@@ -549,8 +553,9 @@ service cloud.firestore {
         && (
           isSuperAdmin()
           || ((isHRAdmin() || isSupervisor()) && existing().status == 'Pending' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedBy', 'reviewedAt', 'updatedAt']))
+          || (isSignedIn() && existing().uid == request.auth.uid && existing().status == 'Pending' && incoming().status == 'Pending' && incoming().diff(existing()).affectedKeys().hasOnly(['overtimeDate', 'startTime', 'endTime', 'durationHours', 'reason', 'updatedAt']))
         );
-      allow delete: if isValidId(overtimeId) && isSuperAdmin();
+      allow delete: if isValidId(overtimeId) && (isHRAdmin() || (isSignedIn() && existing().uid == request.auth.uid && existing().status == 'Pending'));
     }
 
     // 11. Payroll Runs (Locked once status == 'Paid')
@@ -566,7 +571,7 @@ service cloud.firestore {
         && incoming().payrollId == existing().payrollId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(payrollId) && isSuperAdmin() && existing().status == 'Draft';
+      allow delete: if isValidId(payrollId) && isHRAdmin() && existing().status != 'Paid';
     }
 
     // 12. Payslips (Strict employee salary isolation + locked when Paid)
@@ -583,7 +588,7 @@ service cloud.firestore {
         && incoming().employeeId == existing().employeeId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(payslipId) && isSuperAdmin() && existing().workflowStatus == 'Draft';
+      allow delete: if isValidId(payslipId) && isHRAdmin() && existing().workflowStatus != 'Paid';
     }
 
     // 13. Performance Reviews
@@ -602,7 +607,7 @@ service cloud.firestore {
           isHRAdmin() || isSupervisor() || isManagement()
           || (isSignedIn() && existing().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && incoming().status == 'Acknowledged')
         );
-      allow delete: if isValidId(reviewId) && isSuperAdmin();
+      allow delete: if isValidId(reviewId) && (isHRAdmin() || isManagement());
     }
 
     // 14. Announcements
@@ -617,7 +622,7 @@ service cloud.firestore {
         && incoming().announcementId == existing().announcementId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(announcementId) && isSuperAdmin();
+      allow delete: if isValidId(announcementId) && isHRAdmin();
     }
 
     // 15. Notifications
@@ -636,7 +641,7 @@ service cloud.firestore {
           isHRAdmin()
           || (isSignedIn() && existing().recipientUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt']))
         );
-      allow delete: if isValidId(notificationId) && isSuperAdmin();
+      allow delete: if isValidId(notificationId) && isHRAdmin();
     }
 
     // 16. Audit Logs (Immutable)

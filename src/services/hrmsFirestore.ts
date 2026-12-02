@@ -1028,6 +1028,40 @@ export async function saveEmployeeRecord(
   }
 }
 
+export async function deleteEmployeeRecord(
+  employeeId: string,
+  fullName: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deleteEmployee(employeeId, fullName, actorRole);
+    return;
+  }
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Autentikasi diperlukan.');
+  const cleanId = sanitizeId(employeeId, 'emp');
+  const path = `employees/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'employees', cleanId));
+    const year = new Date().getFullYear();
+    try {
+      await deleteDoc(doc(db, 'leave_balances', `${cleanId}_${year}`));
+    } catch {
+      // Balance document may not exist; non-blocking
+    }
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'EMPLOYEE_DELETE',
+      targetCollection: 'employees',
+      targetId: cleanId,
+      summary: `Menghapus data karyawan ${fullName || cleanId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function updateUserAccountRoleStatus(
   targetUid: string,
   role: UserRole,
@@ -1057,6 +1091,72 @@ export async function updateUserAccountRoleStatus(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteUserAccountRecord(
+  targetUid: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deleteUserAccount(targetUid, actorRole);
+    return;
+  }
+  const cleanUid = sanitizeId(targetUid, 'usr');
+  const path = `users/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid));
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'USER_DELETE',
+      targetCollection: 'users',
+      targetId: cleanUid,
+      summary: `Menghapus akun pengguna ${cleanUid}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateOwnProfileRecord(params: {
+  uid: string;
+  displayName: string;
+  employeeId?: string;
+  phone?: string;
+  address?: string;
+}): Promise<void> {
+  const cleanName = trimStr(params.displayName, FIELD_LIMITS.fullNameMax);
+  if (cleanName.length < 1) {
+    throw new Error('Nama tampilan tidak boleh kosong.');
+  }
+  if (isDemoSessionActive()) {
+    demoStore.updateOwnProfile({ ...params, displayName: cleanName });
+    return;
+  }
+  const authUid = auth.currentUser?.uid;
+  if (!authUid) throw new Error('Autentikasi diperlukan.');
+  try {
+    await updateDoc(doc(db, 'users', authUid), {
+      displayName: cleanName,
+      updatedAt: serverTimestamp(),
+    });
+    if (params.employeeId) {
+      const empId = sanitizeId(params.employeeId, 'emp');
+      const empSnap = await getDoc(doc(db, 'employees', empId));
+      if (empSnap.exists()) {
+        const empData = empSnap.data() as EmployeeRecord;
+        if (empData.uid === authUid) {
+          await updateDoc(doc(db, 'employees', empId), {
+            phone: trimStr(params.phone, 40),
+            address: trimStr(params.address, 300),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${authUid}`);
   }
 }
 
@@ -1105,6 +1205,32 @@ export async function saveDepartmentRecord(
     });
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDepartmentRecord(
+  departmentId: string,
+  name: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deleteDepartment(departmentId, name, actorRole);
+    return;
+  }
+  const cleanId = sanitizeId(departmentId, 'dept');
+  const path = `departments/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'departments', cleanId));
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'DEPARTMENT_DELETE',
+      targetCollection: 'departments',
+      targetId: cleanId,
+      summary: `Menghapus departemen ${name || cleanId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -1158,6 +1284,32 @@ export async function savePositionRecord(
   }
 }
 
+export async function deletePositionRecord(
+  positionId: string,
+  title: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deletePosition(positionId, title, actorRole);
+    return;
+  }
+  const cleanId = sanitizeId(positionId, 'pos');
+  const path = `positions/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'positions', cleanId));
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'POSITION_DELETE',
+      targetCollection: 'positions',
+      targetId: cleanId,
+      summary: `Menghapus jabatan ${title || cleanId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function saveShiftRecord(
   payload: Pick<ShiftRecord, 'shiftId' | 'companyId' | 'name' | 'startTime' | 'endTime' | 'breakMinutes' | 'lateToleranceMinutes' | 'workDaysLabel' | 'isHoliday'>,
   isNew: boolean,
@@ -1208,6 +1360,32 @@ export async function saveShiftRecord(
     });
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteShiftRecord(
+  shiftId: string,
+  name: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deleteShift(shiftId, name, actorRole);
+    return;
+  }
+  const cleanId = sanitizeId(shiftId, 'shift');
+  const path = `shifts/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'shifts', cleanId));
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'SHIFT_DELETE',
+      targetCollection: 'shifts',
+      targetId: cleanId,
+      summary: `Menghapus shift ${name || cleanId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -1451,6 +1629,108 @@ export async function resolveAttendanceCorrection(
   }
 }
 
+export async function saveManualAttendanceRecord(params: {
+  employee: EmployeeRecord;
+  workDate: string;
+  clockInTime: string;
+  clockOutTime?: string;
+  status: AttendanceRecord['status'];
+  lateMinutes?: number;
+  shiftId?: string;
+  actorRole: string;
+}): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.saveManualAttendance(params);
+    return;
+  }
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Autentikasi diperlukan.');
+  const employeeId = sanitizeId(params.employee.employeeId, 'emp');
+  const attendanceId = `${employeeId}_${params.workDate}`;
+  const attRef = doc(db, 'attendance', attendanceId);
+  const path = `attendance/${attendanceId}`;
+
+  const inDate = new Date(`${params.workDate}T${params.clockInTime || '08:30'}:00`);
+  const outDate = params.clockOutTime ? new Date(`${params.workDate}T${params.clockOutTime}:00`) : null;
+  const workMinutes = outDate
+    ? Math.max(0, Math.round((outDate.getTime() - inDate.getTime()) / 60000))
+    : 0;
+
+  try {
+    const snap = await getDoc(attRef);
+    if (snap.exists()) {
+      await updateDoc(attRef, {
+        employeeName: trimStr(params.employee.fullName || 'Karyawan', FIELD_LIMITS.fullNameMax),
+        shiftId: params.shiftId || params.employee.shiftId || 'shift_reg',
+        clockInAt: Timestamp.fromDate(inDate),
+        ...(outDate ? { clockOutAt: Timestamp.fromDate(outDate) } : {}),
+        workMinutes,
+        lateMinutes: Math.max(0, Number(params.lateMinutes) || 0),
+        status: params.status,
+        sourceDevice: 'Backoffice Manual',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(attRef, {
+        attendanceId,
+        companyId: params.employee.companyId || DEFAULT_COMPANY_ID,
+        employeeId,
+        employeeName: trimStr(params.employee.fullName || 'Karyawan', FIELD_LIMITS.fullNameMax),
+        uid: params.employee.uid || uid,
+        workDate: params.workDate,
+        shiftId: params.shiftId || params.employee.shiftId || 'shift_reg',
+        clockInAt: Timestamp.fromDate(inDate),
+        ...(outDate ? { clockOutAt: Timestamp.fromDate(outDate) } : {}),
+        gpsVerified: true,
+        lateMinutes: Math.max(0, Number(params.lateMinutes) || 0),
+        workMinutes,
+        status: params.status,
+        correctionStatus: 'None',
+        sourceDevice: 'Backoffice Manual',
+        recordStatus: 'active',
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await writeAuditLog({
+      companyId: params.employee.companyId || DEFAULT_COMPANY_ID,
+      actorRole: params.actorRole,
+      action: snap.exists() ? 'ATTENDANCE_UPDATE' : 'ATTENDANCE_CREATE',
+      targetCollection: 'attendance',
+      targetId: attendanceId,
+      summary: `Mencatat/mengubah presensi ${params.employee.fullName} (${params.workDate}): ${params.status}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAttendanceRecord(
+  attendanceId: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deleteAttendance(attendanceId, actorRole);
+    return;
+  }
+  const cleanId = sanitizeId(attendanceId, 'att');
+  const path = `attendance/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'attendance', cleanId));
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'ATTENDANCE_DELETE',
+      targetCollection: 'attendance',
+      targetId: cleanId,
+      summary: `Menghapus catatan presensi ${cleanId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function submitLeaveRequest(params: {
   employee: EmployeeRecord;
   leaveType: LeaveRequestRecord['leaveType'];
@@ -1487,6 +1767,59 @@ export async function submitLeaveRequest(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLeaveRequestRecord(params: {
+  leaveRequestId: string;
+  leaveType: LeaveRequestRecord['leaveType'];
+  startDate: string;
+  endDate: string;
+  totalDays: number;
+  reason: string;
+}): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.updateLeave(params);
+    return;
+  }
+  const cleanId = sanitizeId(params.leaveRequestId, 'lv');
+  const path = `leave_requests/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'leave_requests', cleanId), {
+      leaveType: params.leaveType,
+      startDate: params.startDate,
+      endDate: params.endDate,
+      totalDays: Math.max(1, Math.round(params.totalDays)),
+      reason: trimStr(params.reason, FIELD_LIMITS.reasonMax),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLeaveRequestRecord(
+  leaveRequestId: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deleteLeave(leaveRequestId, actorRole);
+    return;
+  }
+  const cleanId = sanitizeId(leaveRequestId, 'lv');
+  const path = `leave_requests/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'leave_requests', cleanId));
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'LEAVE_DELETE',
+      targetCollection: 'leave_requests',
+      targetId: cleanId,
+      summary: `Menghapus pengajuan cuti ${cleanId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -1654,6 +1987,59 @@ export async function decideOvertimeRequest(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `overtime_requests/${params.overtime.overtimeId}`);
+  }
+}
+
+export async function updateOvertimeRequestRecord(params: {
+  overtimeId: string;
+  overtimeDate: string;
+  startTime: string;
+  endTime: string;
+  durationHours: number;
+  reason: string;
+}): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.updateOvertime(params);
+    return;
+  }
+  const cleanId = sanitizeId(params.overtimeId, 'ot');
+  const path = `overtime_requests/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'overtime_requests', cleanId), {
+      overtimeDate: params.overtimeDate,
+      startTime: params.startTime,
+      endTime: params.endTime,
+      durationHours: Math.max(0.5, Number(params.durationHours) || 1),
+      reason: trimStr(params.reason, FIELD_LIMITS.overtimeReasonMax),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteOvertimeRequestRecord(
+  overtimeId: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deleteOvertime(overtimeId, actorRole);
+    return;
+  }
+  const cleanId = sanitizeId(overtimeId, 'ot');
+  const path = `overtime_requests/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'overtime_requests', cleanId));
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'OVERTIME_DELETE',
+      targetCollection: 'overtime_requests',
+      targetId: cleanId,
+      summary: `Menghapus pengajuan lembur ${cleanId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -1844,6 +2230,38 @@ export async function advancePayrollStatus(params: {
   }
 }
 
+export async function deletePayrollRunRecord(
+  run: PayrollRunRecord,
+  payslips: PayslipRecord[],
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deletePayroll(run, actorRole);
+    return;
+  }
+  if (run.status === 'Paid') {
+    throw new Error('Payroll berstatus Paid terkunci permanen dan tidak dapat dihapus.');
+  }
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'payroll', run.payrollId));
+  for (const slip of payslips.filter((s) => s.payrollId === run.payrollId)) {
+    batch.delete(doc(db, 'payslips', slip.payslipId));
+  }
+  try {
+    await batch.commit();
+    await writeAuditLog({
+      companyId: run.companyId,
+      actorRole,
+      action: 'PAYROLL_DELETE',
+      targetCollection: 'payroll',
+      targetId: run.payrollId,
+      summary: `Menghapus batch payroll ${run.periodLabel} beserta slip gaji terkait.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `payroll/${run.payrollId}`);
+  }
+}
+
 export async function savePerformanceReview(
   payload: Omit<PerformanceReviewRecord, 'createdBy' | 'createdAt' | 'updatedAt' | 'recordStatus'>,
   isNew: boolean,
@@ -1892,6 +2310,30 @@ export async function savePerformanceReview(
     });
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `performance_reviews/${reviewId}`);
+  }
+}
+
+export async function deletePerformanceReviewRecord(
+  reviewId: string,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deletePerformance(reviewId, actorRole);
+    return;
+  }
+  const cleanId = sanitizeId(reviewId, 'perf');
+  try {
+    await deleteDoc(doc(db, 'performance_reviews', cleanId));
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'PERFORMANCE_DELETE',
+      targetCollection: 'performance_reviews',
+      targetId: cleanId,
+      summary: `Menghapus evaluasi kinerja ${cleanId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `performance_reviews/${cleanId}`);
   }
 }
 
@@ -1944,6 +2386,36 @@ export async function publishAnnouncement(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `announcements/${announcementId}`);
+  }
+}
+
+export async function updateAnnouncementRecord(
+  announcementId: string,
+  payload: Pick<AnnouncementRecord, 'title' | 'body' | 'category'>,
+  actorRole: string
+): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.updateAnnouncement(announcementId, payload, actorRole);
+    return;
+  }
+  const cleanId = sanitizeId(announcementId, 'ann');
+  try {
+    await updateDoc(doc(db, 'announcements', cleanId), {
+      title: trimStr(payload.title, 160),
+      body: trimStr(payload.body, FIELD_LIMITS.announcementBodyMax),
+      category: payload.category,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog({
+      companyId: DEFAULT_COMPANY_ID,
+      actorRole,
+      action: 'ANNOUNCEMENT_UPDATE',
+      targetCollection: 'announcements',
+      targetId: cleanId,
+      summary: `Memperbarui pengumuman [${payload.category}]: ${payload.title}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `announcements/${cleanId}`);
   }
 }
 
@@ -2080,6 +2552,28 @@ export async function uploadSharedPhoto(params: {
     return photoId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSharedPhotoRecord(
+  photoId: string,
+  caption: string,
+  category: SharedPhotoCategory
+): Promise<void> {
+  const cleanCaption = trimStr(caption, FIELD_LIMITS.sharedPhotoCaptionMax);
+  if (isDemoSessionActive()) {
+    demoStore.updateSharedPhoto(photoId, cleanCaption, category);
+    return;
+  }
+  const cleanId = sanitizeId(photoId, 'photo');
+  try {
+    await updateDoc(doc(db, 'shared_photos', cleanId), {
+      caption: cleanCaption,
+      category,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `shared_photos/${cleanId}`);
   }
 }
 

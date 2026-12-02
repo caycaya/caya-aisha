@@ -20,6 +20,7 @@ import {
   Search,
   Settings,
   Smartphone,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -49,13 +50,21 @@ import {
   advancePayrollStatus,
   decideLeaveRequest,
   decideOvertimeRequest,
+  deleteAttendanceRecord,
+  deleteEmployeeRecord,
+  deleteLeaveRequestRecord,
+  deleteOvertimeRequestRecord,
+  deletePayrollRunRecord,
   generateMonthlyPayroll,
   resolveAttendanceCorrection,
   saveEmployeeRecord,
+  saveManualAttendanceRecord,
+  submitLeaveRequest,
+  submitOvertimeRequest,
   toJsDate,
 } from '../../services/hrmsFirestore';
 import { formatIDR } from '../../utils/currency';
-import { formatDateDMY, formatMonthLabel, formatTimeHM, getMonthPrefix, getTodayISO } from '../../utils/dateFormat';
+import { diffDaysInclusive, formatDateDMY, formatMonthLabel, formatTimeHM, getMonthPrefix, getTodayISO } from '../../utils/dateFormat';
 import { EmployeeFormModal } from './EmployeeFormModal';
 import {
   AnnouncementsPanel,
@@ -160,8 +169,39 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
   } | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [actionBusy, setActionBusy] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [inspectingAttendance, setInspectingAttendance] = useState<AttendanceRecord | null>(null);
+  const [confirmDeleteModal, setConfirmDeleteModal] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [manualAttModal, setManualAttModal] = useState<{
+    isEdit: boolean;
+    employeeId: string;
+    workDate: string;
+    clockInTime: string;
+    clockOutTime: string;
+    status: AttendanceRecord['status'];
+    lateMinutes: string;
+  } | null>(null);
+  const [addLeaveModalOpen, setAddLeaveModalOpen] = useState(false);
+  const [leaveForm, setLeaveForm] = useState({
+    employeeId: '',
+    leaveType: 'Annual' as LeaveRequestRecord['leaveType'],
+    startDate: getTodayISO(),
+    endDate: getTodayISO(),
+    reason: '',
+  });
+  const [addOtModalOpen, setAddOtModalOpen] = useState(false);
+  const [otForm, setOtForm] = useState({
+    employeeId: '',
+    overtimeDate: getTodayISO(),
+    startTime: '18:00',
+    endTime: '20:00',
+    durationHours: '2',
+    reason: '',
+  });
   const [liveTimeLabel, setLiveTimeLabel] = useState(() =>
     new Date().toLocaleTimeString('id-ID', { hour12: false })
   );
@@ -245,42 +285,54 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
 
   const handleToggleEmployeeStatus = async (emp: EmployeeRecord) => {
     const nextStatus = emp.employmentStatus === 'Active' ? 'Inactive' : 'Active';
-    await saveEmployeeRecord(
-      {
-        employeeId: emp.employeeId,
-        companyId: emp.companyId,
-        uid: emp.uid,
-        employeeCode: emp.employeeCode,
-        fullName: emp.fullName,
-        email: emp.email,
-        phone: emp.phone || '',
-        address: emp.address || '',
-        dateOfBirth: emp.dateOfBirth || '',
-        gender: emp.gender || 'Laki-laki',
-        photoUrl: emp.photoUrl || '',
-        nik: emp.nik || '',
-        npwp: emp.npwp || '',
-        departmentId: emp.departmentId,
-        positionId: emp.positionId,
-        employmentType: emp.employmentType,
-        joinDate: emp.joinDate,
-        contractStartDate: emp.contractStartDate || '',
-        contractEndDate: emp.contractEndDate || '',
-        employmentStatus: nextStatus,
-        supervisorId: emp.supervisorId || '',
-        bankName: emp.bankName || '',
-        bankAccountNumber: emp.bankAccountNumber || '',
-        bankAccountHolder: emp.bankAccountHolder || '',
-        shiftId: emp.shiftId || 'shift_reg',
-        baseSalary: emp.baseSalary ?? 0,
-        positionAllowance: emp.positionAllowance ?? 0,
-        transportAllowance: emp.transportAllowance ?? 0,
-        mealAllowance: emp.mealAllowance ?? 0,
-        documentNotes: emp.documentNotes || '',
-      },
-      false,
-      currentUser.role
-    );
+    setActionMessage(null);
+    try {
+      await saveEmployeeRecord(
+        {
+          employeeId: emp.employeeId,
+          companyId: emp.companyId,
+          uid: emp.uid,
+          employeeCode: emp.employeeCode,
+          fullName: emp.fullName,
+          email: emp.email,
+          phone: emp.phone || '',
+          address: emp.address || '',
+          dateOfBirth: emp.dateOfBirth || '',
+          gender: emp.gender || 'Laki-laki',
+          photoUrl: emp.photoUrl || '',
+          nik: emp.nik || '',
+          npwp: emp.npwp || '',
+          departmentId: emp.departmentId,
+          positionId: emp.positionId,
+          employmentType: emp.employmentType,
+          joinDate: emp.joinDate,
+          contractStartDate: emp.contractStartDate || '',
+          contractEndDate: emp.contractEndDate || '',
+          employmentStatus: nextStatus,
+          supervisorId: emp.supervisorId || '',
+          bankName: emp.bankName || '',
+          bankAccountNumber: emp.bankAccountNumber || '',
+          bankAccountHolder: emp.bankAccountHolder || '',
+          shiftId: emp.shiftId || 'shift_reg',
+          baseSalary: emp.baseSalary ?? 0,
+          positionAllowance: emp.positionAllowance ?? 0,
+          transportAllowance: emp.transportAllowance ?? 0,
+          mealAllowance: emp.mealAllowance ?? 0,
+          documentNotes: emp.documentNotes || '',
+        },
+        false,
+        currentUser.role
+      );
+      setActionMessage({
+        type: 'ok',
+        text: `Status ${emp.fullName} diubah menjadi ${nextStatus}.`,
+      });
+    } catch (err) {
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengubah status karyawan.',
+      });
+    }
   };
 
   const handleCalculatePayroll = async () => {
@@ -331,9 +383,15 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
     setActionMessage(null);
     try {
       await decideLeaveRequest({ leave, decision: 'Approved', actorRole: currentUser.role });
-      setActionMessage(`Cuti ${leave.employeeId} disetujui dan saldo cuti diperbarui secara atomik.`);
+      setActionMessage({
+        type: 'ok',
+        text: `Cuti ${leave.employeeId} disetujui dan saldo cuti diperbarui secara atomik.`,
+      });
     } catch (err) {
-      setActionMessage(err instanceof Error ? err.message : 'Gagal menyetujui cuti.');
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyetujui cuti.',
+      });
     } finally {
       setActionBusy(null);
     }
@@ -344,9 +402,15 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
     setActionMessage(null);
     try {
       await decideOvertimeRequest({ overtime: ot, decision: 'Approved', actorRole: currentUser.role });
-      setActionMessage(`Lembur ${ot.employeeId} (${ot.durationHours} jam) disetujui.`);
+      setActionMessage({
+        type: 'ok',
+        text: `Lembur ${ot.employeeId} (${ot.durationHours} jam) disetujui.`,
+      });
     } catch (err) {
-      setActionMessage(err instanceof Error ? err.message : 'Gagal menyetujui lembur.');
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyetujui lembur.',
+      });
     } finally {
       setActionBusy(null);
     }
@@ -356,6 +420,7 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
     e.preventDefault();
     if (!rejectModal) return;
     setActionBusy('reject');
+    setActionMessage(null);
     try {
       if (rejectModal.type === 'leave') {
         await decideLeaveRequest({
@@ -374,6 +439,157 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
       }
       setRejectModal(null);
       setRejectReason('');
+      setActionMessage({ type: 'ok', text: 'Pengajuan berhasil ditolak.' });
+    } catch (err) {
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memproses penolakan.',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleResolveCorrection = async (
+    attendanceId: string,
+    decision: 'Approved' | 'Rejected',
+    newStatus: AttendanceRecord['status']
+  ) => {
+    setActionBusy(attendanceId);
+    setActionMessage(null);
+    try {
+      await resolveAttendanceCorrection(attendanceId, decision, newStatus, currentUser.role);
+      setActionMessage({
+        type: 'ok',
+        text: `Koreksi presensi ${attendanceId} berhasil ${decision === 'Approved' ? 'disetujui' : 'ditolak'}.`,
+      });
+    } catch (err) {
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memproses koreksi presensi.',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleSaveManualAttendance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualAttModal) return;
+    const emp = data.employees.find((item) => item.employeeId === manualAttModal.employeeId);
+    if (!emp) {
+      setActionMessage({ type: 'err', text: 'Pilih karyawan terlebih dahulu.' });
+      return;
+    }
+    setActionBusy('manual_att');
+    setActionMessage(null);
+    try {
+      await saveManualAttendanceRecord({
+        employee: emp,
+        workDate: manualAttModal.workDate,
+        clockInTime: manualAttModal.clockInTime,
+        clockOutTime: manualAttModal.clockOutTime || undefined,
+        status: manualAttModal.status,
+        lateMinutes: Number(manualAttModal.lateMinutes) || 0,
+        shiftId: emp.shiftId,
+        actorRole: currentUser.role,
+      });
+      setManualAttModal(null);
+      setActionMessage({
+        type: 'ok',
+        text: `Presensi ${emp.fullName} (${formatDateDMY(manualAttModal.workDate)}) berhasil disimpan.`,
+      });
+    } catch (err) {
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan presensi manual.',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleAddLeaveFromBackoffice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const emp = data.employees.find((item) => item.employeeId === leaveForm.employeeId);
+    if (!emp) {
+      setActionMessage({ type: 'err', text: 'Pilih karyawan terlebih dahulu.' });
+      return;
+    }
+    setActionBusy('add_leave');
+    setActionMessage(null);
+    try {
+      const totalDays = Math.max(1, diffDaysInclusive(leaveForm.startDate, leaveForm.endDate));
+      await submitLeaveRequest({
+        employee: emp,
+        leaveType: leaveForm.leaveType,
+        startDate: leaveForm.startDate,
+        endDate: leaveForm.endDate,
+        totalDays,
+        reason: leaveForm.reason,
+      });
+      setAddLeaveModalOpen(false);
+      setLeaveForm((prev) => ({ ...prev, reason: '' }));
+      setActionMessage({
+        type: 'ok',
+        text: `Pengajuan cuti untuk ${emp.fullName} (${totalDays} hari) ditambahkan ke Cloud Firestore.`,
+      });
+    } catch (err) {
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menambahkan pengajuan cuti.',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleAddOvertimeFromBackoffice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const emp = data.employees.find((item) => item.employeeId === otForm.employeeId);
+    if (!emp) {
+      setActionMessage({ type: 'err', text: 'Pilih karyawan terlebih dahulu.' });
+      return;
+    }
+    setActionBusy('add_ot');
+    setActionMessage(null);
+    try {
+      await submitOvertimeRequest({
+        employee: emp,
+        overtimeDate: otForm.overtimeDate,
+        startTime: otForm.startTime,
+        endTime: otForm.endTime,
+        durationHours: Number(otForm.durationHours) || 1,
+        reason: otForm.reason,
+      });
+      setAddOtModalOpen(false);
+      setOtForm((prev) => ({ ...prev, reason: '' }));
+      setActionMessage({
+        type: 'ok',
+        text: `Data lembur untuk ${emp.fullName} ditambahkan ke Cloud Firestore.`,
+      });
+    } catch (err) {
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menambahkan lembur.',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const executeConfirmDelete = async () => {
+    if (!confirmDeleteModal) return;
+    setActionBusy('confirm_delete');
+    setActionMessage(null);
+    try {
+      await confirmDeleteModal.onConfirm();
+      setConfirmDeleteModal(null);
+    } catch (err) {
+      setActionMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus data dari database.',
+      });
     } finally {
       setActionBusy(null);
     }
@@ -504,8 +720,14 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
           {actionMessage && (
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs text-emerald-900 flex items-center justify-between">
-              <span>{actionMessage}</span>
+            <div
+              className={`rounded-xl border px-4 py-3 text-xs flex items-center justify-between ${
+                actionMessage.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
+              <span>{actionMessage.text}</span>
               <button type="button" onClick={() => setActionMessage(null)} className="font-semibold">
                 Tutup
               </button>
@@ -844,6 +1066,28 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                                 </button>
                               </>
                             )}
+                            {hasPermission(currentUser.role, 'employees', 'delete') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmDeleteModal({
+                                    title: 'Hapus Karyawan',
+                                    message: `Yakin menghapus data karyawan ${emp.fullName} (${emp.employeeCode}) dari Cloud Firestore?`,
+                                    onConfirm: async () => {
+                                      await deleteEmployeeRecord(emp.employeeId, emp.fullName, currentUser.role);
+                                      setActionMessage({
+                                        type: 'ok',
+                                        text: `Data karyawan ${emp.fullName} berhasil dihapus.`,
+                                      });
+                                    },
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-medium text-rose-700 hover:text-rose-900"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Hapus</span>
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -943,6 +1187,35 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                 onSwitchToLiveLogin={onLogout}
               />
 
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">Rekap Presensi Karyawan</h2>
+                  <p className="text-xs text-slate-500">
+                    Tambah manual, ubah jam/status, setujui koreksi, atau hapus catatan presensi.
+                  </p>
+                </div>
+                {hasPermission(currentUser.role, 'attendance', 'create') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setManualAttModal({
+                        isEdit: false,
+                        employeeId: data.employees[0]?.employeeId || '',
+                        workDate: today,
+                        clockInTime: '08:30',
+                        clockOutTime: '17:30',
+                        status: 'Present',
+                        lateMinutes: '0',
+                      })
+                    }
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Catat Presensi Manual</span>
+                  </button>
+                )}
+              </div>
+
               <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/70">
@@ -952,18 +1225,22 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                       <th className="px-5 py-3 font-medium">Masuk / Pulang</th>
                       <th className="px-5 py-3 font-medium">Status &amp; Terlambat</th>
                       <th className="px-5 py-3 font-medium">GPS &amp; Foto Selfie</th>
-                      <th className="px-5 py-3 font-medium text-right">Koreksi</th>
+                      <th className="px-5 py-3 font-medium text-right">Koreksi &amp; Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {data.attendance.map((a) => {
                       const emp = data.employees.find((e) => e.employeeId === a.employeeId);
+                      const inDate = toJsDate(a.clockInAt);
+                      const outDate = toJsDate(a.clockOutAt);
+                      const inHM = inDate ? `${String(inDate.getHours()).padStart(2, '0')}:${String(inDate.getMinutes()).padStart(2, '0')}` : '08:30';
+                      const outHM = outDate ? `${String(outDate.getHours()).padStart(2, '0')}:${String(outDate.getMinutes()).padStart(2, '0')}` : '';
                       return (
                         <tr key={a.attendanceId} className="hover:bg-slate-50/60">
                           <td className="px-5 py-3.5 font-medium text-slate-900">{emp?.fullName || a.employeeName || a.employeeId}</td>
                           <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-600">{formatDateDMY(a.workDate)}</td>
                           <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-800">
-                            {formatTimeHM(toJsDate(a.clockInAt))} – {formatTimeHM(toJsDate(a.clockOutAt))}
+                            {formatTimeHM(inDate)} – {formatTimeHM(outDate)}
                           </td>
                           <td className="px-5 py-3.5 text-xs">
                             <span className="font-semibold text-slate-800">{a.status}</span>
@@ -1000,28 +1277,74 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                               )}
                             </div>
                           </td>
-                          <td className="px-5 py-3.5 text-right text-xs">
-                            {a.correctionStatus === 'Pending' && hasPermission(currentUser.role, 'attendance', 'approve') ? (
-                              <div className="inline-flex items-center gap-2">
-                                <span className="text-amber-700">{a.correctionReason}</span>
+                          <td className="px-5 py-3.5 text-right text-xs whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              {a.correctionStatus === 'Pending' && hasPermission(currentUser.role, 'attendance', 'approve') ? (
+                                <>
+                                  <span className="text-amber-700">{a.correctionReason}</span>
+                                  <button
+                                    type="button"
+                                    disabled={actionBusy === a.attendanceId}
+                                    onClick={() => handleResolveCorrection(a.attendanceId, 'Approved', 'Present')}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-medium"
+                                  >
+                                    Setujui
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={actionBusy === a.attendanceId}
+                                    onClick={() => handleResolveCorrection(a.attendanceId, 'Rejected', a.status)}
+                                    className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700"
+                                  >
+                                    Tolak
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="text-slate-500">{a.correctionStatus || 'None'}</span>
+                              )}
+                              {hasPermission(currentUser.role, 'attendance', 'edit') && (
                                 <button
                                   type="button"
-                                  onClick={() => resolveAttendanceCorrection(a.attendanceId, 'Approved', 'Present', currentUser.role)}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-medium"
+                                  onClick={() =>
+                                    setManualAttModal({
+                                      isEdit: true,
+                                      employeeId: a.employeeId,
+                                      workDate: a.workDate,
+                                      clockInTime: inHM,
+                                      clockOutTime: outHM,
+                                      status: a.status,
+                                      lateMinutes: String(a.lateMinutes ?? 0),
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-slate-700 hover:text-slate-900 font-medium"
                                 >
-                                  Setujui
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                  <span>Edit</span>
                                 </button>
+                              )}
+                              {hasPermission(currentUser.role, 'attendance', 'delete') && (
                                 <button
                                   type="button"
-                                  onClick={() => resolveAttendanceCorrection(a.attendanceId, 'Rejected', a.status, currentUser.role)}
-                                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700"
+                                  onClick={() =>
+                                    setConfirmDeleteModal({
+                                      title: 'Hapus Presensi',
+                                      message: `Hapus catatan presensi ${emp?.fullName || a.employeeName || a.employeeId} tanggal ${formatDateDMY(a.workDate)}?`,
+                                      onConfirm: async () => {
+                                        await deleteAttendanceRecord(a.attendanceId, currentUser.role);
+                                        setActionMessage({
+                                          type: 'ok',
+                                          text: `Presensi tanggal ${formatDateDMY(a.workDate)} berhasil dihapus.`,
+                                        });
+                                      },
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-rose-700 hover:text-rose-900 font-medium"
                                 >
-                                  Tolak
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>Hapus</span>
                                 </button>
-                              </div>
-                            ) : (
-                              <span className="text-slate-500">{a.correctionStatus || 'None'}</span>
-                            )}
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1033,128 +1356,223 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
           )}
 
           {activePage === 'leave' && (
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/70">
-                  <tr>
-                    <th className="px-5 py-3 font-medium">Karyawan</th>
-                    <th className="px-5 py-3 font-medium">Jenis &amp; Durasi</th>
-                    <th className="px-5 py-3 font-medium">Tanggal</th>
-                    <th className="px-5 py-3 font-medium">Alasan</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
-                    <th className="px-5 py-3 font-medium text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.leaves.map((lv) => {
-                    const emp = data.employees.find((e) => e.employeeId === lv.employeeId);
-                    const bal = data.leaveBalances.find((b) => b.employeeId === lv.employeeId);
-                    return (
-                      <tr key={lv.leaveRequestId} className="hover:bg-slate-50/60">
-                        <td className="px-5 py-3.5">
-                          <p className="font-medium text-slate-900">{emp?.fullName || lv.employeeId}</p>
-                          <p className="text-xs text-slate-500">Sisa cuti tahunan: {bal?.annualRemaining ?? '-'} hari</p>
-                        </td>
-                        <td className="px-5 py-3.5 text-xs">
-                          <p className="font-semibold text-slate-800">{lv.leaveType}</p>
-                          <p className="font-mono tabular-nums text-slate-500">{lv.totalDays} hari</p>
-                        </td>
-                        <td className="px-5 py-3.5 text-xs font-mono tabular-nums text-slate-700">
-                          {formatDateDMY(lv.startDate)} – {formatDateDMY(lv.endDate)}
-                        </td>
-                        <td className="px-5 py-3.5 text-xs text-slate-600 max-w-xs">
-                          {lv.reason}
-                          {lv.rejectionReason ? ` (Ditolak: ${lv.rejectionReason})` : ''}
-                        </td>
-                        <td className="px-5 py-3.5 text-xs font-semibold text-slate-800">{lv.status}</td>
-                        <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
-                          {lv.status === 'Pending' && hasPermission(currentUser.role, 'leave', 'approve') && (
-                            <>
+            <div className="space-y-4">
+              {hasPermission(currentUser.role, 'leave', 'create') && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Manajemen Pengajuan Cuti</h2>
+                    <p className="text-xs text-slate-500">Catat cuti karyawan baru, proses persetujuan, atau hapus pengajuan.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLeaveForm({
+                        employeeId: data.employees[0]?.employeeId || '',
+                        leaveType: 'Annual',
+                        startDate: today,
+                        endDate: today,
+                        reason: '',
+                      });
+                      setAddLeaveModalOpen(true);
+                    }}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tambah Cuti</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/70">
+                    <tr>
+                      <th className="px-5 py-3 font-medium">Karyawan</th>
+                      <th className="px-5 py-3 font-medium">Jenis &amp; Durasi</th>
+                      <th className="px-5 py-3 font-medium">Tanggal</th>
+                      <th className="px-5 py-3 font-medium">Alasan</th>
+                      <th className="px-5 py-3 font-medium">Status</th>
+                      <th className="px-5 py-3 font-medium text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.leaves.map((lv) => {
+                      const emp = data.employees.find((e) => e.employeeId === lv.employeeId);
+                      const bal = data.leaveBalances.find((b) => b.employeeId === lv.employeeId);
+                      return (
+                        <tr key={lv.leaveRequestId} className="hover:bg-slate-50/60">
+                          <td className="px-5 py-3.5">
+                            <p className="font-medium text-slate-900">{emp?.fullName || lv.employeeId}</p>
+                            <p className="text-xs text-slate-500">Sisa cuti tahunan: {bal?.annualRemaining ?? '-'} hari</p>
+                          </td>
+                          <td className="px-5 py-3.5 text-xs">
+                            <p className="font-semibold text-slate-800">{lv.leaveType}</p>
+                            <p className="font-mono tabular-nums text-slate-500">{lv.totalDays} hari</p>
+                          </td>
+                          <td className="px-5 py-3.5 text-xs font-mono tabular-nums text-slate-700">
+                            {formatDateDMY(lv.startDate)} – {formatDateDMY(lv.endDate)}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-600 max-w-xs">
+                            {lv.reason}
+                            {lv.rejectionReason ? ` (Ditolak: ${lv.rejectionReason})` : ''}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs font-semibold text-slate-800">{lv.status}</td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
+                            {lv.status === 'Pending' && hasPermission(currentUser.role, 'leave', 'approve') && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={actionBusy === lv.leaveRequestId}
+                                  onClick={() => handleApproveLeave(lv)}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-xs font-medium text-white hover:bg-emerald-800"
+                                >
+                                  Setujui
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectModal({ type: 'leave', item: lv });
+                                    setRejectReason('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg border border-rose-200 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                                >
+                                  Tolak
+                                </button>
+                              </>
+                            )}
+                            {hasPermission(currentUser.role, 'leave', 'delete') && (
                               <button
                                 type="button"
-                                disabled={actionBusy === lv.leaveRequestId}
-                                onClick={() => handleApproveLeave(lv)}
-                                className="px-3 py-1.5 rounded-lg bg-emerald-700 text-xs font-medium text-white hover:bg-emerald-800"
+                                onClick={() =>
+                                  setConfirmDeleteModal({
+                                    title: 'Hapus Pengajuan Cuti',
+                                    message: `Hapus pengajuan cuti ${emp?.fullName || lv.employeeId} (${formatDateDMY(lv.startDate)})?`,
+                                    onConfirm: async () => {
+                                      await deleteLeaveRequestRecord(lv.leaveRequestId, currentUser.role);
+                                      setActionMessage({ type: 'ok', text: 'Pengajuan cuti berhasil dihapus.' });
+                                    },
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-medium text-rose-700 hover:text-rose-900"
                               >
-                                Setujui
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Hapus</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setRejectModal({ type: 'leave', item: lv });
-                                  setRejectReason('');
-                                }}
-                                className="px-3 py-1.5 rounded-lg border border-rose-200 text-xs font-medium text-rose-700 hover:bg-rose-50"
-                              >
-                                Tolak
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
           {activePage === 'shifts' && <ShiftsPanel shifts={data.shifts} role={currentUser.role} />}
 
           {activePage === 'overtime' && (
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/70">
-                  <tr>
-                    <th className="px-5 py-3 font-medium">Karyawan</th>
-                    <th className="px-5 py-3 font-medium">Tanggal</th>
-                    <th className="px-5 py-3 font-medium">Jam &amp; Durasi</th>
-                    <th className="px-5 py-3 font-medium">Alasan</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
-                    <th className="px-5 py-3 font-medium text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.overtime.map((ot) => {
-                    const emp = data.employees.find((e) => e.employeeId === ot.employeeId);
-                    return (
-                      <tr key={ot.overtimeId} className="hover:bg-slate-50/60">
-                        <td className="px-5 py-3.5 font-medium text-slate-900">{emp?.fullName || ot.employeeId}</td>
-                        <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-700">{formatDateDMY(ot.overtimeDate)}</td>
-                        <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-700">
-                          {ot.startTime}–{ot.endTime} ({ot.durationHours} jam)
-                        </td>
-                        <td className="px-5 py-3.5 text-xs text-slate-600 max-w-xs">{ot.reason}</td>
-                        <td className="px-5 py-3.5 text-xs font-semibold text-slate-800">{ot.status}</td>
-                        <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
-                          {ot.status === 'Pending' && hasPermission(currentUser.role, 'overtime', 'approve') && (
-                            <>
+            <div className="space-y-4">
+              {hasPermission(currentUser.role, 'overtime', 'create') && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Manajemen Lembur (Overtime)</h2>
+                    <p className="text-xs text-slate-500">Tambahkan data lembur karyawan, setujui/tolak, atau hapus entri.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtForm({
+                        employeeId: data.employees[0]?.employeeId || '',
+                        overtimeDate: today,
+                        startTime: '18:00',
+                        endTime: '20:00',
+                        durationHours: '2',
+                        reason: '',
+                      });
+                      setAddOtModalOpen(true);
+                    }}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tambah Lembur</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/70">
+                    <tr>
+                      <th className="px-5 py-3 font-medium">Karyawan</th>
+                      <th className="px-5 py-3 font-medium">Tanggal</th>
+                      <th className="px-5 py-3 font-medium">Jam &amp; Durasi</th>
+                      <th className="px-5 py-3 font-medium">Alasan</th>
+                      <th className="px-5 py-3 font-medium">Status</th>
+                      <th className="px-5 py-3 font-medium text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.overtime.map((ot) => {
+                      const emp = data.employees.find((e) => e.employeeId === ot.employeeId);
+                      return (
+                        <tr key={ot.overtimeId} className="hover:bg-slate-50/60">
+                          <td className="px-5 py-3.5 font-medium text-slate-900">{emp?.fullName || ot.employeeId}</td>
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-700">{formatDateDMY(ot.overtimeDate)}</td>
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-700">
+                            {ot.startTime}–{ot.endTime} ({ot.durationHours} jam)
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-600 max-w-xs">{ot.reason}</td>
+                          <td className="px-5 py-3.5 text-xs font-semibold text-slate-800">{ot.status}</td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
+                            {ot.status === 'Pending' && hasPermission(currentUser.role, 'overtime', 'approve') && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={actionBusy === ot.overtimeId}
+                                  onClick={() => handleApproveOvertime(ot)}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-xs font-medium text-white hover:bg-emerald-800"
+                                >
+                                  Setujui
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectModal({ type: 'overtime', item: ot });
+                                    setRejectReason('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg border border-rose-200 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                                >
+                                  Tolak
+                                </button>
+                              </>
+                            )}
+                            {hasPermission(currentUser.role, 'overtime', 'delete') && (
                               <button
                                 type="button"
-                                disabled={actionBusy === ot.overtimeId}
-                                onClick={() => handleApproveOvertime(ot)}
-                                className="px-3 py-1.5 rounded-lg bg-emerald-700 text-xs font-medium text-white hover:bg-emerald-800"
+                                onClick={() =>
+                                  setConfirmDeleteModal({
+                                    title: 'Hapus Pengajuan Lembur',
+                                    message: `Hapus data lembur ${emp?.fullName || ot.employeeId} (${formatDateDMY(ot.overtimeDate)})?`,
+                                    onConfirm: async () => {
+                                      await deleteOvertimeRequestRecord(ot.overtimeId, currentUser.role);
+                                      setActionMessage({ type: 'ok', text: 'Data lembur berhasil dihapus.' });
+                                    },
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-medium text-rose-700 hover:text-rose-900"
                               >
-                                Setujui
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Hapus</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setRejectModal({ type: 'overtime', item: ot });
-                                  setRejectReason('');
-                                }}
-                                className="px-3 py-1.5 rounded-lg border border-rose-200 text-xs font-medium text-rose-700 hover:bg-rose-50"
-                              >
-                                Tolak
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -1202,6 +1620,32 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                       >
                         <Check className="h-4 w-4" />
                         <span>Lanjut ke {NEXT_WORKFLOW_MAP[currentRun.status]}</span>
+                      </button>
+                    )}
+
+                  {currentRun &&
+                    currentRun.status !== 'Paid' &&
+                    hasPermission(currentUser.role, 'payroll', 'delete') && (
+                      <button
+                        type="button"
+                        disabled={payrollBusy}
+                        onClick={() =>
+                          setConfirmDeleteModal({
+                            title: 'Hapus Batch Payroll',
+                            message: `Yakin menghapus batch payroll ${currentRun.periodLabel} beserta seluruh slip gaji terkait?`,
+                            onConfirm: async () => {
+                              await deletePayrollRunRecord(currentRun, currentRunSlips, currentUser.role);
+                              setActionMessage({
+                                type: 'ok',
+                                text: `Batch payroll ${currentRun.periodLabel} berhasil dihapus.`,
+                              });
+                            },
+                          })
+                        }
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-4 rounded-xl border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        <span>Hapus Batch</span>
                       </button>
                     )}
                 </div>
@@ -1330,6 +1774,7 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
               users={data.users}
               employees={data.employees}
               role={currentUser.role}
+              currentUserUid={currentUser.uid}
             />
           )}
         </main>
@@ -1413,6 +1858,345 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
           }
           onClose={() => setInspectingAttendance(null)}
         />
+      )}
+
+      {manualAttModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveManualAttendance}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 space-y-4"
+          >
+            <h3 className="text-base font-semibold text-slate-900">
+              {manualAttModal.isEdit ? 'Edit Catatan Presensi' : 'Catat Presensi Manual'}
+            </h3>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-600 mb-1">Karyawan</label>
+                <select
+                  required
+                  disabled={manualAttModal.isEdit}
+                  value={manualAttModal.employeeId}
+                  onChange={(e) =>
+                    setManualAttModal((prev) => (prev ? { ...prev, employeeId: e.target.value } : null))
+                  }
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm bg-white disabled:bg-slate-50"
+                >
+                  {data.employees.map((emp) => (
+                    <option key={emp.employeeId} value={emp.employeeId}>
+                      {emp.fullName} ({emp.employeeCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 mb-1">Tanggal</label>
+                  <input
+                    type="date"
+                    required
+                    disabled={manualAttModal.isEdit}
+                    value={manualAttModal.workDate}
+                    onChange={(e) =>
+                      setManualAttModal((prev) => (prev ? { ...prev, workDate: e.target.value } : null))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono disabled:bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Status</label>
+                  <select
+                    value={manualAttModal.status}
+                    onChange={(e) =>
+                      setManualAttModal((prev) =>
+                        prev ? { ...prev, status: e.target.value as AttendanceRecord['status'] } : null
+                      )
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm bg-white"
+                  >
+                    <option value="Present">Present</option>
+                    <option value="Late">Late</option>
+                    <option value="Absent">Absent</option>
+                    <option value="Leave">Leave</option>
+                    <option value="Half-Day">Half-Day</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Jam Masuk</label>
+                  <input
+                    type="time"
+                    required
+                    value={manualAttModal.clockInTime}
+                    onChange={(e) =>
+                      setManualAttModal((prev) => (prev ? { ...prev, clockInTime: e.target.value } : null))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Jam Pulang</label>
+                  <input
+                    type="time"
+                    value={manualAttModal.clockOutTime}
+                    onChange={(e) =>
+                      setManualAttModal((prev) => (prev ? { ...prev, clockOutTime: e.target.value } : null))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">Keterlambatan (Menit)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={manualAttModal.lateMinutes}
+                  onChange={(e) =>
+                    setManualAttModal((prev) => (prev ? { ...prev, lateMinutes: e.target.value } : null))
+                  }
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setManualAttModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={actionBusy === 'manual_att'}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                {actionBusy === 'manual_att' ? 'Menyimpan...' : 'Simpan Presensi'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {addLeaveModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleAddLeaveFromBackoffice}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 space-y-4"
+          >
+            <h3 className="text-base font-semibold text-slate-900">Tambah Pengajuan Cuti</h3>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-600 mb-1">Karyawan</label>
+                <select
+                  required
+                  value={leaveForm.employeeId}
+                  onChange={(e) => setLeaveForm((prev) => ({ ...prev, employeeId: e.target.value }))}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm bg-white"
+                >
+                  {data.employees.map((emp) => (
+                    <option key={emp.employeeId} value={emp.employeeId}>
+                      {emp.fullName} ({emp.employeeCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">Jenis Cuti</label>
+                <select
+                  value={leaveForm.leaveType}
+                  onChange={(e) =>
+                    setLeaveForm((prev) => ({
+                      ...prev,
+                      leaveType: e.target.value as LeaveRequestRecord['leaveType'],
+                    }))
+                  }
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm bg-white"
+                >
+                  <option value="Annual">Annual</option>
+                  <option value="Sick">Sick</option>
+                  <option value="Personal">Personal</option>
+                  <option value="Maternity">Maternity</option>
+                  <option value="Unpaid">Unpaid</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 mb-1">Tanggal Mulai</label>
+                  <input
+                    type="date"
+                    required
+                    value={leaveForm.startDate}
+                    onChange={(e) => setLeaveForm((prev) => ({ ...prev, startDate: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Tanggal Selesai</label>
+                  <input
+                    type="date"
+                    required
+                    value={leaveForm.endDate}
+                    onChange={(e) => setLeaveForm((prev) => ({ ...prev, endDate: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">Alasan Cuti</label>
+                <textarea
+                  required
+                  rows={2}
+                  value={leaveForm.reason}
+                  onChange={(e) => setLeaveForm((prev) => ({ ...prev, reason: e.target.value }))}
+                  placeholder="Tuliskan keterangan cuti..."
+                  className="w-full rounded-xl border border-slate-200 p-3 text-sm"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAddLeaveModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={actionBusy === 'add_leave'}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                {actionBusy === 'add_leave' ? 'Menyimpan...' : 'Simpan Cuti'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {addOtModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleAddOvertimeFromBackoffice}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 space-y-4"
+          >
+            <h3 className="text-base font-semibold text-slate-900">Tambah Catatan Lembur</h3>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-600 mb-1">Karyawan</label>
+                <select
+                  required
+                  value={otForm.employeeId}
+                  onChange={(e) => setOtForm((prev) => ({ ...prev, employeeId: e.target.value }))}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm bg-white"
+                >
+                  {data.employees.map((emp) => (
+                    <option key={emp.employeeId} value={emp.employeeId}>
+                      {emp.fullName} ({emp.employeeCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 mb-1">Tanggal</label>
+                  <input
+                    type="date"
+                    required
+                    value={otForm.overtimeDate}
+                    onChange={(e) => setOtForm((prev) => ({ ...prev, overtimeDate: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Durasi (Jam)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0.5}
+                    required
+                    value={otForm.durationHours}
+                    onChange={(e) => setOtForm((prev) => ({ ...prev, durationHours: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Jam Mulai</label>
+                  <input
+                    type="time"
+                    required
+                    value={otForm.startTime}
+                    onChange={(e) => setOtForm((prev) => ({ ...prev, startTime: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">Jam Selesai</label>
+                  <input
+                    type="time"
+                    required
+                    value={otForm.endTime}
+                    onChange={(e) => setOtForm((prev) => ({ ...prev, endTime: e.target.value }))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">Keterangan Tugas</label>
+                <textarea
+                  required
+                  rows={2}
+                  value={otForm.reason}
+                  onChange={(e) => setOtForm((prev) => ({ ...prev, reason: e.target.value }))}
+                  placeholder="Tuliskan pekerjaan saat lembur..."
+                  className="w-full rounded-xl border border-slate-200 p-3 text-sm"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAddOtModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={actionBusy === 'add_ot'}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                {actionBusy === 'add_ot' ? 'Menyimpan...' : 'Simpan Lembur'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {confirmDeleteModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">{confirmDeleteModal.title}</h3>
+            <p className="text-sm text-slate-600">{confirmDeleteModal.message}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={actionBusy === 'confirm_delete'}
+                onClick={() => setConfirmDeleteModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy === 'confirm_delete'}
+                onClick={executeConfirmDelete}
+                className="px-4 py-2 rounded-xl bg-rose-700 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-60"
+              >
+                {actionBusy === 'confirm_delete' ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

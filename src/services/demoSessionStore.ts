@@ -767,11 +767,38 @@ class DemoSessionManager {
     this.persistAndNotify();
   }
 
+  deleteEmployee(employeeId: string, fullName: string, actorRole: string) {
+    this.state.employees = this.state.employees.filter((e) => e.employeeId !== employeeId);
+    this.state.leaveBalances = this.state.leaveBalances.filter((b) => b.employeeId !== employeeId);
+    this.addAudit(actorRole, 'EMPLOYEE_DELETE', 'employees', employeeId, `Menghapus karyawan demo: ${fullName || employeeId}.`);
+    this.persistAndNotify();
+  }
+
   updateUserRole(targetUid: string, role: UserRole, status: 'active' | 'inactive', actorRole: string, employeeId?: string) {
     this.state.users = this.state.users.map((u) =>
       u.uid === targetUid ? { ...u, role, status, ...(employeeId !== undefined ? { employeeId } : {}) } : u
     );
     this.addAudit(actorRole, 'USER_RBAC_UPDATE', 'users', targetUid, `Mengubah peran demo ${targetUid} -> ${role} (${status}).`);
+    this.persistAndNotify();
+  }
+
+  deleteUserAccount(targetUid: string, actorRole: string) {
+    this.state.users = this.state.users.filter((u) => u.uid !== targetUid);
+    this.addAudit(actorRole, 'USER_DELETE', 'users', targetUid, `Menghapus akun pengguna ${targetUid}.`);
+    this.persistAndNotify();
+  }
+
+  updateOwnProfile(params: { uid: string; displayName: string; employeeId?: string; phone?: string; address?: string }) {
+    this.state.users = this.state.users.map((u) =>
+      u.uid === params.uid ? { ...u, displayName: params.displayName } : u
+    );
+    if (params.employeeId) {
+      this.state.employees = this.state.employees.map((e) =>
+        e.employeeId === params.employeeId
+          ? { ...e, ...(params.phone !== undefined ? { phone: params.phone } : {}), ...(params.address !== undefined ? { address: params.address } : {}) }
+          : e
+      );
+    }
     this.persistAndNotify();
   }
 
@@ -785,6 +812,12 @@ class DemoSessionManager {
     this.persistAndNotify();
   }
 
+  deleteDepartment(departmentId: string, name: string, actorRole: string) {
+    this.state.departments = this.state.departments.filter((d) => d.departmentId !== departmentId);
+    this.addAudit(actorRole, 'DEPARTMENT_DELETE', 'departments', departmentId, `Menghapus departemen ${name || departmentId}.`);
+    this.persistAndNotify();
+  }
+
   savePosition(payload: Pick<PositionRecord, 'positionId' | 'companyId' | 'departmentId' | 'title' | 'grade' | 'defaultBaseSalary' | 'description'>, isNew: boolean, actorRole: string) {
     if (isNew) {
       this.state.positions = [...this.state.positions, { ...payload, recordStatus: 'active', createdBy: 'demo' }];
@@ -795,6 +828,12 @@ class DemoSessionManager {
     this.persistAndNotify();
   }
 
+  deletePosition(positionId: string, title: string, actorRole: string) {
+    this.state.positions = this.state.positions.filter((p) => p.positionId !== positionId);
+    this.addAudit(actorRole, 'POSITION_DELETE', 'positions', positionId, `Menghapus jabatan ${title || positionId}.`);
+    this.persistAndNotify();
+  }
+
   saveShift(payload: Pick<ShiftRecord, 'shiftId' | 'companyId' | 'name' | 'startTime' | 'endTime' | 'breakMinutes' | 'lateToleranceMinutes' | 'workDaysLabel' | 'isHoliday'>, isNew: boolean, actorRole: string) {
     if (isNew) {
       this.state.shifts = [...this.state.shifts, { ...payload, recordStatus: 'active', createdBy: 'demo' }];
@@ -802,6 +841,12 @@ class DemoSessionManager {
       this.state.shifts = this.state.shifts.map((s) => (s.shiftId === payload.shiftId ? { ...s, ...payload } : s));
     }
     this.addAudit(actorRole, isNew ? 'SHIFT_CREATE' : 'SHIFT_UPDATE', 'shifts', payload.shiftId, `Shift ${payload.name}`);
+    this.persistAndNotify();
+  }
+
+  deleteShift(shiftId: string, name: string, actorRole: string) {
+    this.state.shifts = this.state.shifts.filter((s) => s.shiftId !== shiftId);
+    this.addAudit(actorRole, 'SHIFT_DELETE', 'shifts', shiftId, `Menghapus shift ${name || shiftId}.`);
     this.persistAndNotify();
   }
 
@@ -927,6 +972,54 @@ class DemoSessionManager {
     this.persistAndNotify();
   }
 
+  saveManualAttendance(params: {
+    employee: EmployeeRecord;
+    workDate: string;
+    clockInTime: string;
+    clockOutTime?: string;
+    status: AttendanceRecord['status'];
+    lateMinutes?: number;
+    shiftId?: string;
+    actorRole: string;
+  }) {
+    const attendanceId = `${params.employee.employeeId}_${params.workDate}`;
+    const inIso = `${params.workDate}T${params.clockInTime || '08:30'}:00`;
+    const outIso = params.clockOutTime ? `${params.workDate}T${params.clockOutTime}:00` : undefined;
+    const workMinutes = outIso
+      ? Math.max(0, Math.round((new Date(outIso).getTime() - new Date(inIso).getTime()) / 60000))
+      : 0;
+    const existing = this.state.attendance.find((a) => a.attendanceId === attendanceId);
+    const nextRec: AttendanceRecord = {
+      ...(existing || {}),
+      attendanceId,
+      companyId: params.employee.companyId || COMPANY_ID,
+      employeeId: params.employee.employeeId,
+      employeeName: params.employee.fullName,
+      uid: params.employee.uid || existing?.uid || '',
+      workDate: params.workDate,
+      shiftId: params.shiftId || params.employee.shiftId || 'shift_reg',
+      clockInAt: inIso,
+      ...(outIso ? { clockOutAt: outIso } : {}),
+      gpsVerified: existing?.gpsVerified ?? true,
+      lateMinutes: Math.max(0, Number(params.lateMinutes) || 0),
+      workMinutes,
+      status: params.status,
+      correctionStatus: existing?.correctionStatus || 'None',
+      sourceDevice: 'Backoffice Manual',
+      recordStatus: 'active',
+      createdBy: existing?.createdBy || 'demo',
+    };
+    this.state.attendance = [nextRec, ...this.state.attendance.filter((a) => a.attendanceId !== attendanceId)];
+    this.addAudit(params.actorRole, existing ? 'ATTENDANCE_UPDATE' : 'ATTENDANCE_CREATE', 'attendance', attendanceId, `Presensi ${params.employee.fullName} (${params.workDate}): ${params.status}`);
+    this.persistAndNotify();
+  }
+
+  deleteAttendance(attendanceId: string, actorRole: string) {
+    this.state.attendance = this.state.attendance.filter((a) => a.attendanceId !== attendanceId);
+    this.addAudit(actorRole, 'ATTENDANCE_DELETE', 'attendance', attendanceId, `Menghapus catatan presensi ${attendanceId}.`);
+    this.persistAndNotify();
+  }
+
   submitLeave(params: { employee: EmployeeRecord; leaveType: LeaveRequestRecord['leaveType']; startDate: string; endDate: string; totalDays: number; reason: string }) {
     const leaveRequestId = `lv_${Date.now()}`;
     this.state.leaves = [
@@ -948,6 +1041,21 @@ class DemoSessionManager {
       },
       ...this.state.leaves,
     ];
+    this.persistAndNotify();
+  }
+
+  updateLeave(params: { leaveRequestId: string; leaveType: LeaveRequestRecord['leaveType']; startDate: string; endDate: string; totalDays: number; reason: string }) {
+    this.state.leaves = this.state.leaves.map((l) =>
+      l.leaveRequestId === params.leaveRequestId && l.status === 'Pending'
+        ? { ...l, leaveType: params.leaveType, startDate: params.startDate, endDate: params.endDate, totalDays: Math.max(1, params.totalDays), reason: params.reason, updatedAt: new Date().toISOString() }
+        : l
+    );
+    this.persistAndNotify();
+  }
+
+  deleteLeave(leaveRequestId: string, actorRole: string) {
+    this.state.leaves = this.state.leaves.filter((l) => l.leaveRequestId !== leaveRequestId);
+    this.addAudit(actorRole, 'LEAVE_DELETE', 'leave_requests', leaveRequestId, `Menghapus pengajuan cuti ${leaveRequestId}.`);
     this.persistAndNotify();
   }
 
@@ -1026,6 +1134,21 @@ class DemoSessionManager {
     this.persistAndNotify();
   }
 
+  updateOvertime(params: { overtimeId: string; overtimeDate: string; startTime: string; endTime: string; durationHours: number; reason: string }) {
+    this.state.overtime = this.state.overtime.map((o) =>
+      o.overtimeId === params.overtimeId && o.status === 'Pending'
+        ? { ...o, overtimeDate: params.overtimeDate, startTime: params.startTime, endTime: params.endTime, durationHours: params.durationHours, reason: params.reason, updatedAt: new Date().toISOString() }
+        : o
+    );
+    this.persistAndNotify();
+  }
+
+  deleteOvertime(overtimeId: string, actorRole: string) {
+    this.state.overtime = this.state.overtime.filter((o) => o.overtimeId !== overtimeId);
+    this.addAudit(actorRole, 'OVERTIME_DELETE', 'overtime_requests', overtimeId, `Menghapus pengajuan lembur ${overtimeId}.`);
+    this.persistAndNotify();
+  }
+
   generatePayroll(params: { periodMonth?: string; employees: EmployeeRecord[]; attendance: AttendanceRecord[]; overtime: OvertimeRequestRecord[]; settings: SystemSettingsRecord; existingRun?: PayrollRunRecord; actorRole: string }) {
     const periodMonth = params.periodMonth || getMonthPrefix();
     const payrollId = `pay_${periodMonth.replace('-', '_')}`;
@@ -1097,6 +1220,14 @@ class DemoSessionManager {
     this.persistAndNotify();
   }
 
+  deletePayroll(run: PayrollRunRecord, actorRole: string) {
+    if (run.status === 'Paid') throw new Error('Payroll berstatus Paid terkunci permanen dan tidak dapat dihapus.');
+    this.state.payrollRuns = this.state.payrollRuns.filter((r) => r.payrollId !== run.payrollId);
+    this.state.payslips = this.state.payslips.filter((s) => s.payrollId !== run.payrollId);
+    this.addAudit(actorRole, 'PAYROLL_DELETE', 'payroll', run.payrollId, `Menghapus batch payroll ${run.periodLabel}.`);
+    this.persistAndNotify();
+  }
+
   savePerformance(payload: Omit<PerformanceReviewRecord, 'createdBy' | 'createdAt' | 'updatedAt' | 'recordStatus'>, isNew: boolean, actorRole: string) {
     if (isNew) {
       this.state.performance = [{ ...payload, recordStatus: 'active', createdBy: 'demo' }, ...this.state.performance];
@@ -1104,6 +1235,12 @@ class DemoSessionManager {
       this.state.performance = this.state.performance.map((r) => (r.reviewId === payload.reviewId ? { ...r, ...payload } : r));
     }
     this.addAudit(actorRole, 'PERFORMANCE_UPDATE', 'performance_reviews', payload.reviewId, `Evaluasi kinerja ${payload.employeeId}`);
+    this.persistAndNotify();
+  }
+
+  deletePerformance(reviewId: string, actorRole: string) {
+    this.state.performance = this.state.performance.filter((r) => r.reviewId !== reviewId);
+    this.addAudit(actorRole, 'PERFORMANCE_DELETE', 'performance_reviews', reviewId, `Menghapus evaluasi kinerja ${reviewId}.`);
     this.persistAndNotify();
   }
 
@@ -1126,6 +1263,14 @@ class DemoSessionManager {
     };
     this.state.announcements = [ann, ...this.state.announcements];
     this.addAudit(actorRole, 'ANNOUNCEMENT_PUBLISH', 'announcements', ann.announcementId, `Pengumuman: ${payload.title}`);
+    this.persistAndNotify();
+  }
+
+  updateAnnouncement(announcementId: string, payload: Pick<AnnouncementRecord, 'title' | 'body' | 'category'>, actorRole: string) {
+    this.state.announcements = this.state.announcements.map((a) =>
+      a.announcementId === announcementId ? { ...a, ...payload, updatedAt: new Date().toISOString() } : a
+    );
+    this.addAudit(actorRole, 'ANNOUNCEMENT_UPDATE', 'announcements', announcementId, `Memperbarui pengumuman ${payload.title}`);
     this.persistAndNotify();
   }
 
@@ -1179,6 +1324,13 @@ class DemoSessionManager {
     this.state.sharedPhotos = [rec, ...this.state.sharedPhotos];
     this.persistAndNotify();
     return rec;
+  }
+
+  updateSharedPhoto(photoId: string, caption: string, category: SharedPhotoCategory) {
+    this.state.sharedPhotos = this.state.sharedPhotos.map((p) =>
+      p.photoId === photoId ? { ...p, caption, category, updatedAt: new Date().toISOString() } : p
+    );
+    this.persistAndNotify();
   }
 
   deleteSharedPhoto(photoId: string) {

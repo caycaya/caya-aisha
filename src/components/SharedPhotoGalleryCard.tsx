@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
   Camera,
+  Check,
+  Edit3,
   FileText,
   ImagePlus,
   LogIn,
@@ -11,7 +13,12 @@ import {
   X,
 } from 'lucide-react';
 import type { SharedPhotoCategory, SharedPhotoRecord, UserAccountRecord } from '../types/hrms';
-import { deleteSharedPhoto, toJsDate, uploadSharedPhoto } from '../services/hrmsFirestore';
+import {
+  deleteSharedPhoto,
+  toJsDate,
+  updateSharedPhotoRecord,
+  uploadSharedPhoto,
+} from '../services/hrmsFirestore';
 import { formatDateDMY, formatTimeHM } from '../utils/dateFormat';
 import { compressImageFileToDataUrl, detectDeviceLabel } from '../utils/imageCompress';
 import { SelfieCameraModal } from './SelfieCameraModal';
@@ -44,7 +51,14 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState<SharedPhotoRecord | null>(null);
 
-  const canDeletePhoto = (photo: SharedPhotoRecord) =>
+  // Inline Edit & two-step Delete confirm states
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editCaption, setEditCaption] = useState('');
+  const [editCategory, setEditCategory] = useState<SharedPhotoCategory>('Galeri Tim');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [mutating, setMutating] = useState(false);
+
+  const canManagePhoto = (photo: SharedPhotoRecord) =>
     photo.uploaderUid === currentUser.uid ||
     currentUser.role === 'Super Admin' ||
     currentUser.role === 'HR Admin';
@@ -75,7 +89,7 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
       setCaption('');
       setNotice(
         isDemoMode
-          ? 'Foto tersimpan di Demo Lokal (browser ini). Masuk Google/Email agar terlihat di device orang lain.'
+          ? 'Foto tersimpan di Sandbox Lokal (browser ini). Masuk Google/Email agar terlihat di device orang lain.'
           : 'Foto berhasil diunggah & langsung tampil real-time di semua device pengguna lain.'
       );
     } catch (err) {
@@ -105,7 +119,7 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
       setLiveCameraOpen(false);
       setNotice(
         isDemoMode
-          ? 'Foto live tersimpan di Demo Lokal. Masuk Google/Email agar terlihat di device orang lain.'
+          ? 'Foto live tersimpan di Sandbox Lokal. Masuk Google/Email agar terlihat di device orang lain.'
           : 'Foto live berhasil dibagikan & langsung tampil di seluruh device.'
       );
     } catch (err) {
@@ -139,7 +153,7 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
       setCaption('');
       setNotice(
         isDemoMode
-          ? 'Data/catatan tersimpan di Demo Lokal. Masuk Google/Email agar terlihat di device orang lain.'
+          ? 'Data/catatan tersimpan di Sandbox Lokal. Masuk Google/Email agar terlihat di device orang lain.'
           : 'Data/catatan berhasil dibagikan & langsung tampil real-time di semua device.'
       );
     } catch (err) {
@@ -149,14 +163,51 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
     }
   };
 
+  const startEdit = (photo: SharedPhotoRecord) => {
+    setEditingId(photo.photoId);
+    setEditCaption(photo.caption || '');
+    setEditCategory(photo.category);
+    setConfirmDeleteId(null);
+    setError(null);
+  };
+
+  const handleSaveEdit = async (photo: SharedPhotoRecord) => {
+    const cleanCaption = editCaption.trim();
+    const hasPhoto = Boolean(photo.photoDataUrl && photo.photoDataUrl.length >= 10);
+    if (!hasPhoto && cleanCaption.length < 2) {
+      setError('Catatan tanpa foto wajib memiliki minimal 2 karakter.');
+      return;
+    }
+    setMutating(true);
+    setError(null);
+    try {
+      await updateSharedPhotoRecord(photo.photoId, cleanCaption, editCategory);
+      if (selectedPhoto?.photoId === photo.photoId) {
+        setSelectedPhoto({ ...photo, caption: cleanCaption, category: editCategory });
+      }
+      setEditingId(null);
+      setNotice('Kiriman berhasil diperbarui.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memperbarui kiriman.');
+    } finally {
+      setMutating(false);
+    }
+  };
+
   const handleDelete = async (photo: SharedPhotoRecord) => {
+    setMutating(true);
+    setError(null);
     try {
       await deleteSharedPhoto(photo.photoId);
+      setConfirmDeleteId(null);
       if (selectedPhoto?.photoId === photo.photoId) {
         setSelectedPhoto(null);
       }
+      setNotice('Kiriman berhasil dihapus.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus kiriman.');
+    } finally {
+      setMutating(false);
     }
   };
 
@@ -172,7 +223,7 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {isDemoMode
-              ? 'Mode Demo Lokal: masuk Google/Email di kedua device agar foto & data tampil di device orang lain.'
+              ? 'Mode Sandbox Lokal: masuk Google/Email di kedua device agar foto & data tampil di device orang lain.'
               : 'Foto live, upload file, bukti absensi selfie, dan catatan data langsung tampil real-time di semua device.'}
           </p>
         </div>
@@ -213,7 +264,7 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
       {isDemoMode && onSwitchToLiveLogin && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
           <span>
-            Sedang di Mode Demo Lokal — data tidak dikirim ke device orang lain.
+            Sedang di Sandbox Lokal — data tidak dikirim ke server Cloud Firestore.
           </span>
           <button
             type="button"
@@ -221,7 +272,7 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-950"
           >
             <LogIn className="h-3 w-3" />
-            <span>Masuk Google (Sinkron Lintas Device)</span>
+            <span>Masuk Online (Cloud Firestore)</span>
           </button>
         </div>
       )}
@@ -291,6 +342,8 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
           {photos.slice(0, compact ? 8 : 16).map((p) => {
             const dt = toJsDate(p.createdAt);
             const hasPhoto = Boolean(p.photoDataUrl && p.photoDataUrl.length >= 10);
+            const isEditing = editingId === p.photoId;
+            const isConfirmingDel = confirmDeleteId === p.photoId;
             return (
               <div
                 key={p.photoId}
@@ -325,40 +378,115 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
                   </button>
                 )}
 
-                <div className="p-2.5 space-y-0.5 flex-1 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between gap-1">
-                      <p className="text-xs font-semibold text-slate-900 truncate">
-                        {p.uploaderName}
-                      </p>
-                      <span className="text-[10px] font-medium text-emerald-700 shrink-0">
-                        {p.category}
-                      </span>
-                    </div>
-                    {hasPhoto && p.caption && (
-                      <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">{p.caption}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between gap-1 pt-1">
-                    <p className="text-[10px] font-mono text-slate-400 truncate">
-                      {dt
-                        ? `${formatDateDMY(dt)} · ${formatTimeHM(dt)}`
-                        : p.workDate
-                        ? formatDateDMY(p.workDate)
-                        : 'Baru saja'}
-                    </p>
-                    {canDeletePhoto(p) && (
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(p)}
-                        title="Hapus kiriman"
-                        aria-label="Hapus kiriman"
-                        className="text-slate-400 hover:text-rose-700 p-0.5 shrink-0"
+                <div className="p-2.5 space-y-1 flex-1 flex flex-col justify-between">
+                  {isEditing ? (
+                    <div className="space-y-1.5">
+                      <input
+                        type="text"
+                        value={editCaption}
+                        maxLength={280}
+                        onChange={(e) => setEditCaption(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                        placeholder="Keterangan..."
+                      />
+                      <select
+                        value={editCategory}
+                        onChange={(e) => setEditCategory(e.target.value as SharedPhotoCategory)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700"
                       >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
+                        <option value="Galeri Tim">Galeri Tim</option>
+                        <option value="Data & Catatan">Data &amp; Catatan</option>
+                        <option value="Profil">Profil</option>
+                        <option value="Clock-In">Clock-In</option>
+                        <option value="Clock-Out">Clock-Out</option>
+                      </select>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={mutating}
+                          onClick={() => handleSaveEdit(p)}
+                          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-800"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>Simpan</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-600"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
+                            {p.uploaderName}
+                          </p>
+                          <span className="text-[10px] font-medium text-emerald-700 shrink-0">
+                            {p.category}
+                          </span>
+                        </div>
+                        {hasPhoto && p.caption && (
+                          <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">{p.caption}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-1 pt-1">
+                        <p className="text-[10px] font-mono text-slate-400 truncate">
+                          {dt
+                            ? `${formatDateDMY(dt)} · ${formatTimeHM(dt)}`
+                            : p.workDate
+                            ? formatDateDMY(p.workDate)
+                            : 'Baru saja'}
+                        </p>
+                        {canManagePhoto(p) && (
+                          isConfirmingDel ? (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={mutating}
+                                onClick={() => handleDelete(p)}
+                                className="rounded bg-rose-700 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                              >
+                                Ya
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => startEdit(p)}
+                                title="Ubah keterangan"
+                                aria-label="Ubah keterangan"
+                                className="text-slate-400 hover:text-slate-800 p-0.5"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(p.photoId)}
+                                title="Hapus kiriman"
+                                aria-label="Hapus kiriman"
+                                className="text-slate-400 hover:text-rose-700 p-0.5"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -428,15 +556,49 @@ export const SharedPhotoGalleryCard: React.FC<SharedPhotoGalleryCardProps> = ({
                   <Camera className="h-3.5 w-3.5 text-emerald-700" />
                   <span>{selectedPhoto.uploaderRole || 'Karyawan'}</span>
                 </span>
-                {canDeletePhoto(selectedPhoto) && (
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(selectedPhoto)}
-                    className="inline-flex items-center gap-1 text-rose-700 font-semibold hover:text-rose-800"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Hapus Kiriman</span>
-                  </button>
+                {canManagePhoto(selectedPhoto) && (
+                  confirmDeleteId === selectedPhoto.photoId ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-rose-700 font-medium">Yakin hapus?</span>
+                      <button
+                        type="button"
+                        disabled={mutating}
+                        onClick={() => handleDelete(selectedPhoto)}
+                        className="rounded-lg bg-rose-700 px-2.5 py-1 text-white font-semibold"
+                      >
+                        Ya, Hapus
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-slate-700"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          startEdit(selectedPhoto);
+                          setSelectedPhoto(null);
+                        }}
+                        className="inline-flex items-center gap-1 text-slate-700 font-semibold hover:text-slate-900"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>Ubah</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(selectedPhoto.photoId)}
+                        className="inline-flex items-center gap-1 text-rose-700 font-semibold hover:text-rose-800"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Hapus Kiriman</span>
+                      </button>
+                    </div>
+                  )
                 )}
               </div>
             </div>

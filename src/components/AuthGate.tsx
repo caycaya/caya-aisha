@@ -1,4 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  ChevronDown,
+  Database,
+  KeyRound,
+  Mail,
+  Play,
+  Smartphone,
+  WifiOff,
+} from 'lucide-react';
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
@@ -8,8 +21,7 @@ import {
   signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
-import { AlertCircle, ArrowRight, Building2, KeyRound, Mail, Play, Smartphone } from 'lucide-react';
-import { auth, FIREBASE_CONFIG_META } from '../firebase';
+import { auth, FIREBASE_CONFIG_META, testConnection } from '../firebase';
 import { DEMO_PERSONAS, type DemoPersona } from '../services/demoSessionStore';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -35,6 +47,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [dbStatus, setDbStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+
+  useEffect(() => {
+    let active = true;
+    void testConnection().then((res) => {
+      if (!active) return;
+      setDbStatus(res.ok ? 'online' : 'offline');
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleGoogleLogin = async () => {
     setBusy(true);
@@ -119,7 +143,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
             <span className="whitespace-nowrap">Backoffice Manajemen</span>
             <span className="whitespace-nowrap">Employee Self-Service</span>
-            <span className="whitespace-nowrap">Sinkronisasi Terpusat</span>
+            <span className="whitespace-nowrap">Cloud Firestore Real-Time</span>
           </nav>
           <div className="shrink-0">
             <PWAInstallButton />
@@ -130,16 +154,29 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         <section className="lg:col-span-6 space-y-6">
           <div className="space-y-3">
-            <p className="text-xs font-medium text-emerald-700">
-              Enterprise Human Resource Management · Single Source of Truth
-            </p>
+            <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700">
+              {dbStatus === 'offline' ? (
+                <WifiOff className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+              ) : (
+                <Database className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+              )}
+              <span>
+                {dbStatus === 'checking'
+                  ? `Memeriksa Cloud Firestore · ${FIREBASE_CONFIG_META.projectId}...`
+                  : dbStatus === 'online'
+                  ? `Online · Cloud Firestore · ${FIREBASE_CONFIG_META.projectId}`
+                  : 'Koneksi Cloud Firestore terputus'}
+              </span>
+              {dbStatus === 'online' && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />}
+            </div>
+
             <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 leading-tight text-balance">
-              Satu Platform Terpusat untuk Operasional HR dan Aplikasi Karyawan
+              Satu Database Cloud Firestore untuk Semua Perangkat
             </h1>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
-              Panel Backoffice Web dan aplikasi Mobile Karyawan terhubung secara real-time ke database
-              Cloud Firestore yang sama untuk presensi GPS &amp; selfie, cuti, lembur, dan payroll
-              Indonesia (PPh 21 &amp; BPJS).
+              Panel Backoffice Web dan aplikasi Mobile Karyawan terhubung langsung ke Cloud Firestore
+              sebagai sumber tunggal kebenaran. Tambah, ubah, dan hapus data langsung tersinkron
+              real-time antar laptop, HP, dan pengguna lain.
             </p>
           </div>
 
@@ -165,7 +202,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   portalPreference === 'employee' ? 'text-emerald-100' : 'text-slate-500'
                 }`}
               >
-                Langsung masuk ke absensi foto, rekap kehadiran, cuti &amp; slip gaji
+                Presensi foto live, rekap kehadiran, cuti, lembur &amp; profil pribadi
               </p>
             </button>
 
@@ -190,66 +227,60 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   portalPreference === 'backoffice' ? 'text-slate-300' : 'text-slate-500'
                 }`}
               >
-                Super Admin, HR Admin, Management, dan Supervisor
+                Kelola penuh (Tambah, Ubah, Hapus) Karyawan, Presensi, Cuti, Payroll &amp; RBAC
               </p>
             </button>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Akun Demo Instan (Lokal di Browser Ini)
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                Cocok untuk pratinjau cepat di 1 perangkat. Untuk sinkronisasi real-time antar laptop, HP, dan device orang lain (termasuk upload foto bersama), gunakan <strong>Masuk dengan Akun Google</strong> di sebelah kanan.
+          <details className="group bg-white rounded-2xl border border-slate-200 p-4">
+            <summary className="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 select-none">
+              <span>Sandbox Lokal Browser (Offline, Data Tidak Tersimpan ke Server)</span>
+              <ChevronDown className="h-4 w-4 text-slate-400 group-open:rotate-180 transition-transform shrink-0" />
+            </summary>
+            <div className="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Mode pratinjau lokal hanya tersimpan di browser perangkat ini dan tidak tersinkron ke perangkat lain. Untuk menyimpan perubahan ke database Cloud Firestore bersama, masuk melalui panel di kanan.
               </p>
+              <div className="divide-y divide-slate-100">
+                {[...DEMO_PERSONAS]
+                  .sort((a, b) => (a.portal === 'employee' ? -1 : b.portal === 'employee' ? 1 : 0))
+                  .map((persona) => (
+                    <div
+                      key={persona.id}
+                      className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-800 truncate">
+                          {persona.label} · {persona.portal === 'backoffice' ? 'Backoffice' : 'ESS Karyawan'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">{persona.subtitle}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onDemoLogin(persona)}
+                        className="shrink-0 min-h-[34px] whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 disabled:opacity-50 transition-colors"
+                      >
+                        <Play className="h-3 w-3" />
+                        <span>Buka Sandbox</span>
+                      </button>
+                    </div>
+                  ))}
+              </div>
             </div>
-            <div className="divide-y divide-slate-100">
-              {[...DEMO_PERSONAS]
-                .sort((a, b) => (a.portal === 'employee' ? -1 : b.portal === 'employee' ? 1 : 0))
-                .map((persona) => (
-                <div
-                  key={persona.id}
-                  className="py-2.5 first:pt-1 last:pb-0 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">
-                      {persona.label} · {portalPreference === 'backoffice' && persona.portal === 'backoffice' ? 'Backoffice' : 'ESS Karyawan'}
-                    </p>
-                    <p className="text-xs text-slate-500 truncate">{persona.subtitle}</p>
-                    <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
-                      {persona.userAccount.email}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onDemoLogin(persona)}
-                    className={`shrink-0 min-h-[38px] whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold disabled:opacity-50 transition-colors ${
-                      persona.portal === 'employee'
-                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                        : 'border border-slate-200 bg-slate-50 text-slate-900 hover:bg-slate-900 hover:text-white hover:border-slate-900'
-                    }`}
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    <span>{persona.portal === 'employee' ? 'Masuk ESS' : 'Masuk Demo'}</span>
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+          </details>
         </section>
 
         <section className="lg:col-span-6">
           <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-6">
             <div>
               <h2 className="text-xl font-bold text-slate-900">
-                {portalPreference === 'backoffice'
-                  ? 'Masuk ke Backoffice Manajemen'
-                  : 'Masuk Live Cloud (Sinkron Lintas Device)'}
+                Masuk Online — Cloud Firestore Real-Time
               </h2>
               <p className="text-xs text-emerald-700 font-medium mt-1">
-                Cloud Firestore Real-Time · Perubahan &amp; foto tampil langsung di laptop, HP, dan device orang lain
+                {portalPreference === 'backoffice'
+                  ? 'Akses Backoffice · Tambah, Ubah & Hapus data tersimpan permanen di server'
+                  : 'Akses ESS Karyawan · Data & foto langsung tersinkron ke semua device'}
               </p>
             </div>
 
