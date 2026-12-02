@@ -14,6 +14,8 @@ import type {
   PayslipRecord,
   PerformanceReviewRecord,
   PositionRecord,
+  SharedPhotoCategory,
+  SharedPhotoRecord,
   ShiftRecord,
   SystemSettingsRecord,
   UserAccountRecord,
@@ -149,6 +151,7 @@ interface DemoDbState {
   announcements: AnnouncementRecord[];
   notifications: NotificationRecord[];
   auditLogs: AuditLogRecord[];
+  sharedPhotos: SharedPhotoRecord[];
 }
 
 function buildInitialDemoState(): DemoDbState {
@@ -486,6 +489,43 @@ function buildInitialDemoState(): DemoDbState {
     },
   ];
 
+  const sharedPhotos: SharedPhotoRecord[] = [
+    {
+      photoId: 'photo_demo_001',
+      companyId: COMPANY_ID,
+      uploaderUid: 'demo_uid_sup',
+      uploaderName: 'Dimas Santoso',
+      uploaderRole: 'Supervisor',
+      category: 'Clock-In',
+      caption: 'Presensi Pagi Operasional · Jakarta Selatan',
+      photoDataUrl: '/src/assets/images/avatar_emp_3_1795590993422.jpg',
+      workDate: today,
+      gpsVerified: true,
+      sourceDevice: 'Android Kotlin Compose',
+      recordStatus: 'active',
+      createdBy: 'demo_uid_sup',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      photoId: 'photo_demo_002',
+      companyId: COMPANY_ID,
+      uploaderUid: 'demo_uid_emp',
+      uploaderName: 'Raka Pratama Wijaya',
+      uploaderRole: 'Employee',
+      category: 'Galeri Tim',
+      caption: 'Standup tim Engineering & Product hari ini',
+      photoDataUrl: '/src/assets/images/avatar_emp_1_1795590992124.jpg',
+      workDate: today,
+      gpsVerified: true,
+      sourceDevice: 'Laptop Desktop',
+      recordStatus: 'active',
+      createdBy: 'demo_uid_emp',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+
   return {
     company,
     settings,
@@ -504,6 +544,7 @@ function buildInitialDemoState(): DemoDbState {
     announcements,
     notifications,
     auditLogs,
+    sharedPhotos,
   };
 }
 
@@ -546,17 +587,23 @@ class DemoSessionManager {
   }
 
   private loadState(): DemoDbState {
+    const fallback = buildInitialDemoState();
     try {
       if (typeof localStorage !== 'undefined') {
         const raw = localStorage.getItem(DEMO_STORAGE_KEY);
         if (raw) {
-          return JSON.parse(raw) as DemoDbState;
+          const parsed = JSON.parse(raw) as Partial<DemoDbState>;
+          return {
+            ...fallback,
+            ...parsed,
+            sharedPhotos: Array.isArray(parsed.sharedPhotos) ? parsed.sharedPhotos : fallback.sharedPhotos,
+          };
         }
       }
     } catch {
       // ignore parse failure
     }
-    return buildInitialDemoState();
+    return fallback;
   }
 
   private persistAndNotify() {
@@ -660,6 +707,7 @@ class DemoSessionManager {
       announcements: this.state.announcements,
       notifications: role === 'Super Admin' || role === 'HR Admin' ? this.state.notifications : this.state.notifications.filter((n) => n.recipientUid === uid),
       auditLogs: isPayrollAdmin ? this.state.auditLogs : [],
+      sharedPhotos: this.state.sharedPhotos.filter((p) => p.recordStatus === 'active'),
     };
   }
 
@@ -793,6 +841,29 @@ class DemoSessionManager {
       createdBy: 'demo',
     };
     this.state.attendance = [rec, ...this.state.attendance];
+    if (params.selfieDataUrl) {
+      const nowIso = new Date().toISOString();
+      this.state.sharedPhotos = [
+        {
+          photoId: `att_${attendanceId}_in`,
+          companyId: params.employee.companyId || COMPANY_ID,
+          uploaderUid: rec.uid,
+          uploaderName: params.employee.fullName,
+          uploaderRole: 'Employee',
+          category: 'Clock-In',
+          caption: `Clock-In ${workDate} (${status})`,
+          photoDataUrl: params.selfieDataUrl,
+          workDate,
+          gpsVerified,
+          sourceDevice: rec.sourceDevice,
+          recordStatus: 'active',
+          createdBy: rec.uid,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        ...this.state.sharedPhotos.filter((p) => p.photoId !== `att_${attendanceId}_in`),
+      ];
+    }
     this.persistAndNotify();
     return { attendanceId, status, lateMinutes, gpsVerified };
   }
@@ -810,6 +881,30 @@ class DemoSessionManager {
         ? { ...a, clockOutAt: new Date().toISOString(), clockOutLat: params.lat, clockOutLng: params.lng, clockOutSelfie: params.selfieDataUrl, workMinutes }
         : a
     );
+    if (params.selfieDataUrl) {
+      const nowIso = new Date().toISOString();
+      const uid = params.employee.uid || this.getActiveDemoUid() || 'demo';
+      this.state.sharedPhotos = [
+        {
+          photoId: `att_${attendanceId}_out`,
+          companyId: params.employee.companyId || COMPANY_ID,
+          uploaderUid: uid,
+          uploaderName: params.employee.fullName,
+          uploaderRole: 'Employee',
+          category: 'Clock-Out',
+          caption: `Clock-Out ${workDate} (${Math.floor(workMinutes / 60)}j ${workMinutes % 60}m)`,
+          photoDataUrl: params.selfieDataUrl,
+          workDate,
+          gpsVerified: existing.gpsVerified,
+          sourceDevice: existing.sourceDevice || 'Demo ESS PWA',
+          recordStatus: 'active',
+          createdBy: uid,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        ...this.state.sharedPhotos.filter((p) => p.photoId !== `att_${attendanceId}_out`),
+      ];
+    }
     this.persistAndNotify();
     return { workMinutes };
   }
@@ -1047,6 +1142,46 @@ class DemoSessionManager {
   saveSettings(settings: SystemSettingsRecord, actorRole: string) {
     this.state.settings = { ...settings, updatedAt: new Date().toISOString() };
     this.addAudit(actorRole, 'SYSTEM_SETTINGS_UPDATE', 'system_settings', settings.settingId, `Memperbarui konfigurasi PPh 21 (${settings.pph21Method}) & BPJS.`);
+    this.persistAndNotify();
+  }
+
+  uploadSharedPhoto(params: {
+    photoDataUrl?: string;
+    caption?: string;
+    category?: SharedPhotoCategory;
+    uploaderName: string;
+    uploaderRole?: string;
+    companyId?: string;
+    gpsVerified?: boolean;
+    sourceDevice?: string;
+  }): SharedPhotoRecord {
+    const uid = this.getActiveDemoUid() || 'demo';
+    const nowIso = new Date().toISOString();
+    const cleanPhoto = params.photoDataUrl || '';
+    const rec: SharedPhotoRecord = {
+      photoId: `photo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      companyId: params.companyId || COMPANY_ID,
+      uploaderUid: uid,
+      uploaderName: params.uploaderName,
+      uploaderRole: params.uploaderRole || 'Employee',
+      category: params.category || (cleanPhoto.length >= 10 ? 'Galeri Tim' : 'Data & Catatan'),
+      caption: params.caption || '',
+      photoDataUrl: cleanPhoto,
+      workDate: getTodayISO(),
+      gpsVerified: Boolean(params.gpsVerified),
+      sourceDevice: params.sourceDevice || 'Demo Browser',
+      recordStatus: 'active',
+      createdBy: uid,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    this.state.sharedPhotos = [rec, ...this.state.sharedPhotos];
+    this.persistAndNotify();
+    return rec;
+  }
+
+  deleteSharedPhoto(photoId: string) {
+    this.state.sharedPhotos = this.state.sharedPhotos.filter((p) => p.photoId !== photoId);
     this.persistAndNotify();
   }
 }

@@ -35,6 +35,7 @@ import type {
   PayslipRecord,
   PerformanceReviewRecord,
   PositionRecord,
+  SharedPhotoRecord,
   ShiftRecord,
   SystemSettingsRecord,
   UserAccountRecord,
@@ -55,6 +56,7 @@ const INITIAL_WORKSPACE: HrmsWorkspaceData = {
   performance: [],
   announcements: [],
   auditLogs: [],
+  sharedPhotos: [],
   hasPendingWrites: false,
 };
 
@@ -123,17 +125,21 @@ function AppContent() {
     return () => unsub();
   }, []);
 
+  const liveUserRecord = fbUser
+    ? workspace.users.find((u) => u.uid === fbUser.uid)
+    : undefined;
+  const subscribedRole = fbUser ? liveUserRecord?.role || userAccount?.role : demoPersona?.userAccount.role;
+
   useEffect(() => {
     const isLiveAuth = Boolean(authReady && fbUser && fbUser.emailVerified && userAccount);
     const isDemoAuth = Boolean(!fbUser && demoPersona);
-    if (!isLiveAuth && !isDemoAuth) {
+    if ((!isLiveAuth && !isDemoAuth) || !subscribedRole) {
       return;
     }
 
-    const activeRole = (isLiveAuth ? userAccount!.role : demoPersona!.userAccount.role);
-    const activeUid = (isLiveAuth ? fbUser!.uid : demoPersona!.userAccount.uid);
+    const activeUid = isLiveAuth ? fbUser!.uid : demoPersona!.userAccount.uid;
 
-    const unsubWorkspace = subscribeHrmsWorkspace(activeRole, activeUid, {
+    const unsubWorkspace = subscribeHrmsWorkspace(subscribedRole, activeUid, {
       onCompanies: (items: CompanyRecord[], pending: boolean) =>
         setWorkspace((prev) => ({ ...prev, company: items[0], hasPendingWrites: pending })),
       onSettings: (items: SystemSettingsRecord[]) =>
@@ -167,6 +173,8 @@ function AppContent() {
       onNotifications: (items: NotificationRecord[]) => setNotifications(items),
       onAuditLogs: (items: AuditLogRecord[]) =>
         setWorkspace((prev) => ({ ...prev, auditLogs: items })),
+      onSharedPhotos: (items: SharedPhotoRecord[], pending: boolean) =>
+        setWorkspace((prev) => ({ ...prev, sharedPhotos: items, hasPendingWrites: pending })),
       onSyncState: (meta) =>
         setWorkspace((prev) => ({
           ...prev,
@@ -178,7 +186,7 @@ function AppContent() {
     return () => {
       unsubWorkspace();
     };
-  }, [authReady, fbUser, userAccount, demoPersona]);
+  }, [authReady, fbUser, userAccount, demoPersona, subscribedRole]);
 
   const handleDemoLogin = (persona: DemoPersona) => {
     const active = demoStore.loginDemo(persona.id);
@@ -261,8 +269,10 @@ function AppContent() {
     );
   }
 
-  const activeAccount = userAccount || (!fbUser ? demoPersona?.userAccount || null : null);
+  const baseAccount = userAccount || (!fbUser ? demoPersona?.userAccount || null : null);
   const activeUid = fbUser?.uid || demoPersona?.userAccount.uid || '';
+  const activeAccount =
+    (activeUid ? workspace.users.find((u) => u.uid === activeUid) : undefined) || baseAccount;
   const isDemoMode = !fbUser && Boolean(demoPersona);
 
   if (!activeAccount || !activeUid) {
@@ -373,6 +383,7 @@ function AppContent() {
         performance={workspace.performance.filter((r) => r.uid === activeUid || r.employeeId === effectiveEmpId)}
         announcements={workspace.announcements}
         notifications={notifications.filter((n) => n.recipientUid === activeUid)}
+        sharedPhotos={workspace.sharedPhotos}
         hasPendingWrites={workspace.hasPendingWrites}
         lastSyncedAt={workspace.lastSyncedAt}
         isDemoMode={isDemoMode}

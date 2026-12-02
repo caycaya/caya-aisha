@@ -3,7 +3,7 @@ import { Camera, Check, MapPin, RefreshCw, Upload, X } from 'lucide-react';
 import { formatDateDMY } from '../utils/dateFormat';
 
 interface SelfieCameraModalProps {
-  mode: 'clock-in' | 'clock-out';
+  mode: 'clock-in' | 'clock-out' | 'live-share';
   isSubmitting: boolean;
   employeeName?: string;
   fallbackAvatarUrl?: string;
@@ -16,7 +16,7 @@ function stampCanvasOverlay(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  mode: 'clock-in' | 'clock-out',
+  mode: 'clock-in' | 'clock-out' | 'live-share',
   gpsHint?: string
 ) {
   const now = new Date();
@@ -24,7 +24,7 @@ function stampCanvasOverlay(
   const mm = String(now.getMinutes()).padStart(2, '0');
   const ss = String(now.getSeconds()).padStart(2, '0');
   const dateLabel = formatDateDMY(now);
-  const tag = mode === 'clock-in' ? 'CLOCK-IN' : 'CLOCK-OUT';
+  const tag = mode === 'clock-in' ? 'CLOCK-IN' : mode === 'clock-out' ? 'CLOCK-OUT' : 'LIVE SHARE';
 
   const barH = 38;
   ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
@@ -230,7 +230,12 @@ export const SelfieCameraModal: React.FC<SelfieCameraModalProps> = ({
     }
   };
 
-  const title = mode === 'clock-in' ? 'Absensi Foto · Clock-In' : 'Absensi Foto · Clock-Out';
+  const title =
+    mode === 'clock-in'
+      ? 'Absensi Foto · Clock-In'
+      : mode === 'clock-out'
+      ? 'Absensi Foto · Clock-Out'
+      : 'Ambil Foto Live · Bagikan ke Semua Device';
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4">
@@ -241,6 +246,8 @@ export const SelfieCameraModal: React.FC<SelfieCameraModalProps> = ({
             <p className="text-xs text-slate-500">
               {reviewFirst
                 ? 'Mode tinjau aktif · Periksa foto sebelum mengirim.'
+                : mode === 'live-share'
+                ? 'Foto kamera langsung tampil real-time di seluruh device pengguna lain.'
                 : 'Ambil foto untuk langsung mencatat dan menampilkan ke Rekap Absensi.'}
             </p>
           </div>
@@ -281,7 +288,9 @@ export const SelfieCameraModal: React.FC<SelfieCameraModalProps> = ({
                   <div className="pointer-events-none absolute inset-3 rounded-xl border border-white/30 flex flex-col justify-between p-2.5">
                     <div className="flex items-center justify-between text-[11px] font-mono text-white bg-slate-950/60 px-2.5 py-1 rounded-lg">
                       <span>{liveTime} WIB</span>
-                      <span>{mode === 'clock-in' ? 'MASUK' : 'PULANG'}</span>
+                      <span>
+                        {mode === 'clock-in' ? 'MASUK' : mode === 'clock-out' ? 'PULANG' : 'LIVE'}
+                      </span>
                     </div>
                     {gpsHint && (
                       <div className="self-start inline-flex items-center gap-1 text-[11px] text-emerald-200 bg-slate-950/65 px-2.5 py-1 rounded-lg">
@@ -347,7 +356,13 @@ export const SelfieCameraModal: React.FC<SelfieCameraModalProps> = ({
                     className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 active:scale-[0.98] transition-all"
                   >
                     <Camera className="h-4 w-4" />
-                    <span>{reviewFirst ? 'Ambil Foto Selfie' : 'Ambil Foto & Catat Absensi'}</span>
+                    <span>
+                      {reviewFirst
+                        ? 'Ambil Foto'
+                        : mode === 'live-share'
+                        ? 'Ambil Foto & Bagikan Live'
+                        : 'Ambil Foto & Catat Absensi'}
+                    </span>
                   </button>
                 )}
                 <label className="min-h-[48px] inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-medium text-slate-700 hover:bg-slate-50">
@@ -369,7 +384,7 @@ export const SelfieCameraModal: React.FC<SelfieCameraModalProps> = ({
                   onChange={(e) => setReviewFirst(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
                 />
-                <span>Tinjau foto dulu sebelum simpan ke rekap</span>
+                <span>Tinjau foto dulu sebelum dikirim</span>
               </label>
             </div>
           ) : (
@@ -391,10 +406,12 @@ export const SelfieCameraModal: React.FC<SelfieCameraModalProps> = ({
                 <Check className="h-4 w-4" />
                 <span>
                   {isSubmitting
-                    ? 'Menyimpan Presensi...'
+                    ? 'Mengirim Foto...'
                     : mode === 'clock-in'
                     ? 'Simpan ke Rekap Absensi'
-                    : 'Simpan Clock-Out ke Rekap'}
+                    : mode === 'clock-out'
+                    ? 'Simpan Clock-Out ke Rekap'
+                    : 'Bagikan Foto Live Sekarang'}
                 </span>
               </button>
             </div>
@@ -402,14 +419,22 @@ export const SelfieCameraModal: React.FC<SelfieCameraModalProps> = ({
 
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1.5">
-              Catatan Kehadiran (Opsional)
+              {mode === 'live-share'
+                ? 'Keterangan Foto / Data Dibagikan (Opsional)'
+                : 'Catatan Kehadiran (Opsional)'}
             </label>
             <input
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
               maxLength={180}
-              placeholder={mode === 'clock-in' ? 'Contoh: Hadir di kantor pusat' : 'Contoh: Pekerjaan harian selesai'}
+              placeholder={
+                mode === 'clock-in'
+                  ? 'Contoh: Hadir di kantor pusat'
+                  : mode === 'clock-out'
+                  ? 'Contoh: Pekerjaan harian selesai'
+                  : 'Contoh: Update laporan lapangan / aktivitas tim'
+              }
               className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none"
             />
           </div>

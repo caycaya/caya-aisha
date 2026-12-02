@@ -35,6 +35,8 @@ import {
   type PayslipRecord,
   type PerformanceReviewRecord,
   type PositionRecord,
+  type SharedPhotoCategory,
+  type SharedPhotoRecord,
   type ShiftRecord,
   type SystemSettingsRecord,
   type UserAccountRecord,
@@ -176,6 +178,9 @@ export async function syncAuthenticatedUserProfile(): Promise<{
           updatedAt: serverTimestamp(),
         });
         userAccount = { ...userAccount, role: 'Super Admin', status: 'active' };
+      }
+      if (matchedEmployee && !userAccount.employeeId) {
+        userAccount = { ...userAccount, employeeId: matchedEmployee.employeeId };
       }
     } else {
       const newAccount: UserAccountRecord = {
@@ -645,6 +650,7 @@ export interface HrmsSubscriptions {
   onAnnouncements?: (items: AnnouncementRecord[]) => void;
   onNotifications?: (items: NotificationRecord[]) => void;
   onAuditLogs?: (items: AuditLogRecord[]) => void;
+  onSharedPhotos?: (items: SharedPhotoRecord[], pendingWrites: boolean) => void;
   onSyncState?: (meta: { hasPendingWrites: boolean; fromCache: boolean; lastSyncedAt: number }) => void;
 }
 
@@ -694,6 +700,7 @@ export function subscribeHrmsWorkspace(
       callbacks.onAnnouncements?.(snap.announcements);
       callbacks.onNotifications?.(snap.notifications);
       callbacks.onAuditLogs?.(snap.auditLogs);
+      callbacks.onSharedPhotos?.(sortByTimestampDesc(snap.sharedPhotos), false);
       callbacks.onSyncState?.({
         hasPendingWrites: false,
         fromCache: false,
@@ -768,6 +775,12 @@ export function subscribeHrmsWorkspace(
     (items) => callbacks.onAnnouncements?.(sortByTimestampDesc(items))
   );
 
+  watch<SharedPhotoRecord>(
+    query(collection(db, 'shared_photos'), where('recordStatus', '==', 'active')),
+    'shared_photos',
+    (items, pending) => callbacks.onSharedPhotos?.(sortByTimestampDesc(items), pending)
+  );
+
   if (isUserAdmin) {
     watch<UserAccountRecord>(query(collection(db, 'users')), 'users', (items) =>
       callbacks.onUsers?.(items)
@@ -806,11 +819,34 @@ export function subscribeHrmsWorkspace(
       callbacks.onPerformance?.(items)
     );
   } else {
+    let uidEmps: EmployeeRecord[] = [];
+    let emailEmps: EmployeeRecord[] = [];
+    const emitMergedEmployees = (pending: boolean) => {
+      const merged = new Map<string, EmployeeRecord>();
+      for (const item of [...uidEmps, ...emailEmps]) {
+        merged.set(item.employeeId, item);
+      }
+      callbacks.onEmployees?.(Array.from(merged.values()), pending);
+    };
     watch<EmployeeRecord>(
       query(collection(db, 'employees'), where('uid', '==', uid)),
       'employees',
-      (items, pending) => callbacks.onEmployees?.(items, pending)
+      (items, pending) => {
+        uidEmps = items;
+        emitMergedEmployees(pending);
+      }
     );
+    const verifiedEmail = auth.currentUser?.email;
+    if (verifiedEmail) {
+      watch<EmployeeRecord>(
+        query(collection(db, 'employees'), where('email', '==', verifiedEmail)),
+        'employees',
+        (items, pending) => {
+          emailEmps = items;
+          emitMergedEmployees(pending);
+        }
+      );
+    }
     watch<AttendanceRecord>(
       query(collection(db, 'attendance'), where('uid', '==', uid), limit(90)),
       'attendance',
@@ -923,6 +959,7 @@ export async function saveEmployeeRecord(
         address: trimStr(payload.address, 300),
         nik: trimStr(payload.nik, 32),
         npwp: trimStr(payload.npwp, 32),
+        photoUrl: (payload.photoUrl || '').slice(0, FIELD_LIMITS.selfieMaxLength),
         documentNotes: trimStr(payload.documentNotes, 500),
         baseSalary: Number(payload.baseSalary) || 0,
         positionAllowance: Number(payload.positionAllowance) || 0,
@@ -973,6 +1010,7 @@ export async function saveEmployeeRecord(
         address: trimStr(payload.address, 300),
         nik: trimStr(payload.nik, 32),
         npwp: trimStr(payload.npwp, 32),
+        photoUrl: (payload.photoUrl || '').slice(0, FIELD_LIMITS.selfieMaxLength),
         documentNotes: trimStr(payload.documentNotes, 500),
         baseSalary: Number(payload.baseSalary) || 0,
         positionAllowance: Number(payload.positionAllowance) || 0,
@@ -1249,6 +1287,30 @@ export async function submitClockIn(params: {
         updatedAt: serverTimestamp(),
       });
     });
+    if (params.selfieDataUrl) {
+      const mirrorId = sanitizeId(`att_${attendanceId}_in`, 'photo');
+      try {
+        await setDoc(doc(db, 'shared_photos', mirrorId), {
+          photoId: mirrorId,
+          companyId: params.employee.companyId || DEFAULT_COMPANY_ID,
+          uploaderUid: uid,
+          uploaderName: trimStr(params.employee.fullName || 'Karyawan', FIELD_LIMITS.fullNameMax),
+          uploaderRole: 'Employee',
+          category: 'Clock-In',
+          caption: trimStr(`Clock-In ${workDate} (${status})`, FIELD_LIMITS.sharedPhotoCaptionMax),
+          photoDataUrl: params.selfieDataUrl.slice(0, FIELD_LIMITS.selfieMaxLength),
+          workDate,
+          gpsVerified,
+          sourceDevice: trimStr(params.sourceDevice || 'Web Portal', 64),
+          recordStatus: 'active',
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking mirror into shared gallery
+      }
+    }
     return { attendanceId, status, lateMinutes, gpsVerified };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('DUPLICATE_ATTENDANCE:')) {
@@ -1278,6 +1340,7 @@ export async function submitClockOut(params: {
   const path = `attendance/${attendanceId}`;
 
   let computedMinutes = 0;
+  let existingGpsVerified = true;
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(attRef);
@@ -1288,6 +1351,7 @@ export async function submitClockOut(params: {
       if (data.clockOutAt) {
         throw new Error('ALREADY_CLOCKED_OUT: Presensi pulang hari ini sudah tercatat.');
       }
+      existingGpsVerified = Boolean(data.gpsVerified);
       const inDate = toJsDate(data.clockInAt) || new Date();
       computedMinutes = Math.max(0, Math.round((Date.now() - inDate.getTime()) / 60000));
       tx.update(attRef, {
@@ -1301,6 +1365,33 @@ export async function submitClockOut(params: {
         updatedAt: serverTimestamp(),
       });
     });
+    if (params.selfieDataUrl) {
+      const mirrorId = sanitizeId(`att_${attendanceId}_out`, 'photo');
+      try {
+        await setDoc(doc(db, 'shared_photos', mirrorId), {
+          photoId: mirrorId,
+          companyId: params.employee.companyId || DEFAULT_COMPANY_ID,
+          uploaderUid: uid,
+          uploaderName: trimStr(params.employee.fullName || 'Karyawan', FIELD_LIMITS.fullNameMax),
+          uploaderRole: 'Employee',
+          category: 'Clock-Out',
+          caption: trimStr(
+            `Clock-Out ${workDate} (${Math.floor(computedMinutes / 60)}j ${computedMinutes % 60}m)`,
+            FIELD_LIMITS.sharedPhotoCaptionMax
+          ),
+          photoDataUrl: params.selfieDataUrl.slice(0, FIELD_LIMITS.selfieMaxLength),
+          workDate,
+          gpsVerified: existingGpsVerified,
+          sourceDevice: 'Web ESS Foto',
+          recordStatus: 'active',
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking mirror into shared gallery
+      }
+    }
     return { workMinutes: computedMinutes };
   } catch (error) {
     if (
@@ -1936,5 +2027,74 @@ export async function saveSystemSettings(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function uploadSharedPhoto(params: {
+  photoDataUrl?: string;
+  caption?: string;
+  category?: SharedPhotoCategory;
+  uploaderName: string;
+  uploaderRole?: string;
+  companyId?: string;
+  gpsVerified?: boolean;
+  sourceDevice?: string;
+}): Promise<string> {
+  const cleanPhoto = (params.photoDataUrl || '').slice(0, FIELD_LIMITS.selfieMaxLength);
+  const cleanCaption = trimStr(params.caption, FIELD_LIMITS.sharedPhotoCaptionMax);
+  if (cleanPhoto.length < 10 && cleanCaption.length < 2) {
+    throw new Error('Pilih foto atau isi minimal 2 karakter data/catatan untuk dibagikan.');
+  }
+  if (isDemoSessionActive()) {
+    const rec = demoStore.uploadSharedPhoto({
+      photoDataUrl: cleanPhoto,
+      caption: cleanCaption,
+      category: params.category || (cleanPhoto.length >= 10 ? 'Galeri Tim' : 'Data & Catatan'),
+      uploaderName: params.uploaderName,
+      uploaderRole: params.uploaderRole,
+      companyId: params.companyId,
+      gpsVerified: params.gpsVerified,
+      sourceDevice: params.sourceDevice,
+    });
+    return rec.photoId;
+  }
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Autentikasi diperlukan.');
+  const photoId = makeId('photo');
+  const path = `shared_photos/${photoId}`;
+  try {
+    await setDoc(doc(db, 'shared_photos', photoId), {
+      photoId,
+      companyId: params.companyId || DEFAULT_COMPANY_ID,
+      uploaderUid: uid,
+      uploaderName: trimStr(params.uploaderName || 'Karyawan', FIELD_LIMITS.fullNameMax) || 'Karyawan',
+      uploaderRole: trimStr(params.uploaderRole || 'Employee', 40),
+      category: params.category || (cleanPhoto.length >= 10 ? 'Galeri Tim' : 'Data & Catatan'),
+      caption: cleanCaption,
+      photoDataUrl: cleanPhoto,
+      workDate: getTodayISO(),
+      gpsVerified: Boolean(params.gpsVerified),
+      sourceDevice: trimStr(params.sourceDevice || 'Web Portal', 64),
+      recordStatus: 'active',
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return photoId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSharedPhoto(photoId: string): Promise<void> {
+  if (isDemoSessionActive()) {
+    demoStore.deleteSharedPhoto(photoId);
+    return;
+  }
+  const cleanId = sanitizeId(photoId, 'photo');
+  try {
+    await deleteDoc(doc(db, 'shared_photos', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `shared_photos/${cleanId}`);
   }
 }

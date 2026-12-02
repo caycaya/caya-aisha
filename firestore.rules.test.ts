@@ -54,7 +54,7 @@ describe('Firestore Security Rules — Dirty Dozen Guard Verification', () => {
     expect(rulesText).toContain('incoming().updatedAt == request.time');
   });
 
-  it('10. Covers all 17 collections from firebase-blueprint.json', () => {
+  it('10. Covers all 18 collections from firebase-blueprint.json', () => {
     const collections = [
       'companies',
       'users',
@@ -73,9 +73,17 @@ describe('Firestore Security Rules — Dirty Dozen Guard Verification', () => {
       'notifications',
       'audit_logs',
       'system_settings',
+      'shared_photos',
     ];
     for (const col of collections) {
       expect(rulesText).toContain(`match /${col}/`);
     }
+  });
+
+  it('11. Enforces uploader ownership & size cap on non-PII /shared_photos/{photoId}', () => {
+    expect(rulesText).toContain('function isValidSharedPhoto(data)');
+    expect(rulesText).toContain('incoming().uploaderUid == request.auth.uid');
+    expect(rulesText).toContain('data.photoDataUrl.size() <= 650000');
+    expect(rulesText).toContain("'Data & Catatan'");
   });
 });

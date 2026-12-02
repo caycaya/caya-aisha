@@ -32,6 +32,7 @@ export type PerformanceStatus = 'Draft' | 'Submitted' | 'Acknowledged';
 export type AnnouncementCategory = 'Policy' | 'Payroll' | 'Event' | 'Urgent';
 export type NotificationType = 'Leave' | 'Overtime' | 'Payroll' | 'Attendance' | 'Announcement';
 export type PPh21Method = 'TER' | 'Progressive';
+export type SharedPhotoCategory = 'Clock-In' | 'Clock-Out' | 'Galeri Tim' | 'Profil' | 'Data & Catatan';
 
 export interface CompanyRecord {
   companyId: string;
@@ -377,6 +378,24 @@ export interface SystemSettingsRecord {
   updatedAt?: unknown;
 }
 
+export interface SharedPhotoRecord {
+  photoId: string;
+  companyId: string;
+  uploaderUid: string;
+  uploaderName: string;
+  uploaderRole?: string;
+  category: SharedPhotoCategory;
+  caption?: string;
+  photoDataUrl: string;
+  workDate?: string;
+  gpsVerified?: boolean;
+  sourceDevice?: string;
+  recordStatus: RecordStatus;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type BackofficePage =
   | 'dashboard'
   | 'employees'
@@ -520,4 +539,5 @@ export const FIELD_LIMITS = {
   overtimeReasonMax: 400,
   announcementBodyMax: 2000,
   selfieMaxLength: 650000,
+  sharedPhotoCaptionMax: 300,
 } as const;

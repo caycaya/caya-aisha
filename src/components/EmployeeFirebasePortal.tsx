@@ -26,6 +26,7 @@ import {
   submitLeaveRequest,
   submitOvertimeRequest,
   toJsDate,
+  uploadSharedPhoto,
 } from '../services/hrmsFirestore';
 import type {
   AnnouncementRecord,
@@ -40,6 +41,7 @@ import type {
   PayslipRecord,
   PerformanceReviewRecord,
   PositionRecord,
+  SharedPhotoRecord,
   ShiftRecord,
   SystemSettingsRecord,
   UserAccountRecord,
@@ -50,6 +52,7 @@ import { AttendancePhotoModal } from './AttendancePhotoModal';
 import { PayslipPrintableModal } from './PayslipPrintableModal';
 import { PhoneFrameShell } from './PhoneFrameShell';
 import { SelfieCameraModal } from './SelfieCameraModal';
+import { SharedPhotoGalleryCard } from './SharedPhotoGalleryCard';
 
 type EssTab = 'beranda' | 'presensi' | 'cuti' | 'laporan' | 'profil';
 
@@ -69,6 +72,7 @@ interface EmployeeFirebasePortalProps {
   performance: PerformanceReviewRecord[];
   announcements: AnnouncementRecord[];
   notifications: NotificationRecord[];
+  sharedPhotos: SharedPhotoRecord[];
   hasPendingWrites: boolean;
   lastSyncedAt?: number;
   isDemoMode?: boolean;
@@ -102,6 +106,7 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
   performance,
   announcements,
   notifications,
+  sharedPhotos,
   hasPendingWrites,
   lastSyncedAt,
   isDemoMode = false,
@@ -111,7 +116,7 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
 }) => {
   const [tab, setTab] = useState<EssTab>('beranda');
   const [frameMode, setFrameMode] = useState<'phone' | 'desktop'>('phone');
-  const [cameraMode, setCameraMode] = useState<'clock-in' | 'clock-out' | null>(null);
+  const [cameraMode, setCameraMode] = useState<'clock-in' | 'clock-out' | 'live-share' | null>(null);
   const [submittingClock, setSubmittingClock] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<string>('');
   const [cachedCoords, setCachedCoords] = useState<{ lat?: number; lng?: number } | null>(null);
@@ -232,6 +237,27 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
     setFeedback(null);
     try {
       const coords = cachedCoords ?? (await acquireCoordinates(1200));
+      if (cameraMode === 'live-share') {
+        await uploadSharedPhoto({
+          photoDataUrl,
+          caption: note.trim() || `Foto live dari ${activeEmp.fullName}`,
+          category: 'Galeri Tim',
+          uploaderName: activeEmp.fullName || currentUser.displayName,
+          uploaderRole: currentUser.role,
+          companyId: activeEmp.companyId || company?.companyId,
+          gpsVerified: Boolean(coords.lat && coords.lng),
+          sourceDevice: 'Kamera Live ESS',
+        });
+        setFeedback({
+          type: 'ok',
+          text: isDemoMode
+            ? 'Foto live tersimpan di Demo Lokal. Masuk Google/Email agar terlihat di device orang lain.'
+            : 'Foto live berhasil diunggah & langsung terlihat di semua device pengguna lain.',
+        });
+        setCameraMode(null);
+        return;
+      }
+
       const targetId = `${activeEmp.employeeId}_${today}`;
       if (cameraMode === 'clock-in') {
         const res = await submitClockIn({
@@ -246,7 +272,7 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
         setJustRecordedId(res.attendanceId);
         setFeedback({
           type: 'ok',
-          text: `Clock-In foto tercatat (${res.status}${res.lateMinutes ? `, terlambat ${res.lateMinutes} menit` : ''}) dan langsung tampil di Rekap Absensi.`,
+          text: `Clock-In foto tercatat (${res.status}${res.lateMinutes ? `, terlambat ${res.lateMinutes} menit` : ''}) dan langsung tampil di Rekap Absensi & Galeri Bersama.`,
         });
       } else {
         const res = await submitClockOut({
@@ -260,13 +286,13 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
           type: 'ok',
           text: `Clock-Out foto tercatat (durasi ${Math.floor(res.workMinutes / 60)} jam ${
             res.workMinutes % 60
-          } mnt) dan langsung diperbarui di Rekap Absensi.`,
+          } mnt) dan langsung diperbarui di Rekap Absensi & Galeri Bersama.`,
         });
       }
       setCameraMode(null);
       setTab('presensi');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan presensi.';
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan foto.';
       setFeedback({ type: 'err', text: msg });
       throw err;
     } finally {
@@ -536,6 +562,15 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                     <span>Clock Out · Foto</span>
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCameraMode('live-share')}
+                  className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-950/60 px-3 text-xs font-semibold text-emerald-300 hover:bg-emerald-900/60 transition-colors"
+                >
+                  <Camera className="h-4 w-4 shrink-0" />
+                  <span>Ambil Foto Live &amp; Bagikan (Semua Device)</span>
+                </button>
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
@@ -587,6 +622,16 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                   </div>
                 )}
               </div>
+
+              <SharedPhotoGalleryCard
+                photos={sharedPhotos}
+                currentUser={currentUser}
+                companyId={company?.companyId}
+                fallbackAvatarUrl={activeEmp?.photoUrl}
+                isDemoMode={isDemoMode}
+                compact={isPhoneLayout}
+                onSwitchToLiveLogin={onLogout}
+              />
 
               <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
                 <h3 className="text-sm font-semibold text-slate-900">Pengumuman Terbaru</h3>
@@ -824,6 +869,16 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                 </div>
               )}
             </div>
+
+            <SharedPhotoGalleryCard
+              photos={sharedPhotos}
+              currentUser={currentUser}
+              companyId={company?.companyId}
+              fallbackAvatarUrl={activeEmp?.photoUrl}
+              isDemoMode={isDemoMode}
+              compact={isPhoneLayout}
+              onSwitchToLiveLogin={onLogout}
+            />
           </div>
         )}
 
@@ -1145,7 +1200,10 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs font-medium text-emerald-700">
-                    Mobile App Karyawan · {isDemoMode ? 'Sinkronisasi Lintas Tab' : 'Cloud Firestore Real-Time'}
+                    Mobile App Karyawan ·{' '}
+                    {isDemoMode
+                      ? 'Mode Demo Lokal (Browser Ini)'
+                      : 'Cloud Firestore Real-Time · Sinkron Lintas Device'}
                   </p>
                   <h2 className="text-xl font-bold text-slate-900 mt-1">
                     Pratinjau Phone Frame &amp; Sinkronisasi Live

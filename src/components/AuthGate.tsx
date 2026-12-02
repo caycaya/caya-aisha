@@ -198,11 +198,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Akun Demo Instan (Langsung Masuk ESS Karyawan)
+                Akun Demo Instan (Lokal di Browser Ini)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                Setelah masuk, Anda langsung diarahkan ke ESS Karyawan. Peran admin/supervisor tetap bisa
-                berpindah ke panel Backoffice kapan saja dari tombol di header ESS.
+                Cocok untuk pratinjau cepat di 1 perangkat. Untuk sinkronisasi real-time antar laptop, HP, dan device orang lain (termasuk upload foto bersama), gunakan <strong>Masuk dengan Akun Google</strong> di sebelah kanan.
               </p>
             </div>
             <div className="divide-y divide-slate-100">
@@ -247,10 +246,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <h2 className="text-xl font-bold text-slate-900">
                 {portalPreference === 'backoffice'
                   ? 'Masuk ke Backoffice Manajemen'
-                  : 'Masuk ke Portal Karyawan ESS'}
+                  : 'Masuk Live Cloud (Sinkron Lintas Device)'}
               </h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Autentikasi Firebase Terpadu · Project {FIREBASE_CONFIG_META.projectId}
+              <p className="text-xs text-emerald-700 font-medium mt-1">
+                Cloud Firestore Real-Time · Perubahan &amp; foto tampil langsung di laptop, HP, dan device orang lain
               </p>
             </div>
 

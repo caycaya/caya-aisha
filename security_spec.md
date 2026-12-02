@@ -8,6 +8,7 @@
 5. **Salary & Payslip Isolation**: `payslips/{payslipId}` and `payroll/{payrollId}` are strictly restricted. Employees can only `get` or `list` payslips where `resource.data.uid == request.auth.uid` (or `resource.data.employeeId == currentUser().employeeId`). Finalized/Paid payroll runs and payslips cannot be modified even by HR Admin without Super Admin override or never after `Paid`.
 6. **Immutable Audit Logs**: `audit_logs/{logId}` allows `create` by authenticated users for their own `actorUid == request.auth.uid` and `read` only by `Super Admin` / `HR Admin` / `Management`; `update` and `delete` are strictly `false`.
 7. **Temporal & Structural Integrity**: Writes validate `createdAt == request.time` on create, `updatedAt == request.time` on update, `createdBy == request.auth.uid`, strict key allowlists (`hasAll` / `hasOnly` / `affectedKeys().hasOnly`), and explicit string `.size()` limits.
+8. **Non-PII Shared Photo Feed (`shared_photos`)**: To allow cross-device and cross-employee real-time photo sharing without leaking PII (`nik`, `npwp`, `baseSalary`, `email`, `phone`), `shared_photos/{photoId}` stores zero PII, allows `list` only when `isSignedIn() && resource.data.recordStatus == 'active'`, caps `photoDataUrl` at `650000` bytes, and locks writes/deletes to `uploaderUid == request.auth.uid` (or HR/Super Admin).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Privilege Escalation (Self-Role Upgrade)**: Employee sends `UPDATE /users/{ownUid}` with `{ role: "Super Admin" }` -> MUST return `PERMISSION_DENIED`.

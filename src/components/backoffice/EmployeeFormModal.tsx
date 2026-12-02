@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { Upload, X } from 'lucide-react';
 import type {
   DepartmentRecord,
   EmployeeRecord,
@@ -11,6 +11,7 @@ import type {
 } from '../../types/hrms';
 import { DEFAULT_COMPANY_ID, saveEmployeeRecord } from '../../services/hrmsFirestore';
 import { getTodayISO } from '../../utils/dateFormat';
+import { compressImageFileToDataUrl } from '../../utils/imageCompress';
 
 interface EmployeeFormModalProps {
   employee: EmployeeRecord | null;
@@ -89,6 +90,19 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
     if (isNew && pos) {
       setBaseSalary(String(pos.defaultBaseSalary));
       setDepartmentId(pos.departmentId);
+    }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, { maxWidth: 260, quality: 0.78 });
+      setPhotoUrl(compressed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memproses foto profil.');
     }
   };
 
@@ -268,18 +282,39 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Foto Profil</label>
-              <select
-                value={photoUrl}
-                onChange={(e) => setPhotoUrl(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-slate-200 px-3 text-sm bg-white"
-              >
-                {AVATAR_CHOICES.map((c) => (
-                  <option key={c.url} value={c.url}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Foto Profil (Upload / Preset)</label>
+              <div className="flex items-center gap-2">
+                <img
+                  src={photoUrl || AVATAR_CHOICES[0].url}
+                  alt="Preview"
+                  referrerPolicy="no-referrer"
+                  className="h-10 w-10 rounded-full object-cover border border-slate-200 shrink-0"
+                />
+                <label className="min-h-[40px] inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Upload</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+                <select
+                  value={AVATAR_CHOICES.some((c) => c.url === photoUrl) ? photoUrl : ''}
+                  onChange={(e) => e.target.value && setPhotoUrl(e.target.value)}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
+                >
+                  {!AVATAR_CHOICES.some((c) => c.url === photoUrl) && (
+                    <option value="">Foto Upload Kustom</option>
+                  )}
+                  {AVATAR_CHOICES.map((c) => (
+                    <option key={c.url} value={c.url}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 

@@ -57,7 +57,7 @@
         "address": { "type": "string", "maxLength": 300 },
         "dateOfBirth": { "type": "string", "maxLength": 20 },
         "gender": { "type": "string", "enum": ["Laki-laki", "Perempuan"] },
-        "photoUrl": { "type": "string", "maxLength": 500 },
+        "photoUrl": { "type": "string", "maxLength": 650000 },
         "nik": { "type": "string", "maxLength": 32 },
         "npwp": { "type": "string", "maxLength": 32 },
         "departmentId": { "type": "string", "minLength": 1, "maxLength": 64 },
@@ -428,6 +428,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["settingId", "companyId", "effectiveDate", "bpjsHealthEmployeeRate", "bpjsJhtEmployeeRate", "bpjsJpEmployeeRate", "pph21Method", "overtimeHourlyMultiplier", "recordStatus", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SharedPhoto": {
+      "title": "SharedPhoto",
+      "description": "Non-PII cross-device shared photo feed for attendance proofs, team gallery uploads, and avatar updates.",
+      "type": "object",
+      "properties": {
+        "photoId": { "type": "string", "minLength": 2, "maxLength": 96, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "uploaderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploaderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "uploaderRole": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "enum": ["Clock-In", "Clock-Out", "Galeri Tim", "Profil", "Data & Catatan"] },
+        "caption": { "type": "string", "maxLength": 300 },
+        "photoDataUrl": { "type": "string", "maxLength": 650000 },
+        "workDate": { "type": "string", "maxLength": 20 },
+        "gpsVerified": { "type": "boolean" },
+        "sourceDevice": { "type": "string", "maxLength": 64 },
+        "recordStatus": { "type": "string", "enum": ["active", "archived"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["photoId", "companyId", "uploaderUid", "uploaderName", "category", "photoDataUrl", "recordStatus", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -498,6 +521,10 @@
     "/system_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SystemSettings" },
       "description": "Indonesian payroll parameters and attendance policy settings."
+    },
+    "/shared_photos/{photoId}": {
+      "schema": { "$ref": "#/entities/SharedPhoto" },
+      "description": "Non-PII real-time shared photo gallery synced across all connected devices and users."
     }
   }
 }

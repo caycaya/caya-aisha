@@ -190,8 +190,41 @@ describe('Instant Demo Accounts & Local Sandbox Store', () => {
     expect(savedToday?.clockInSelfie).toBe('data:image/jpeg;base64,demo_clockin_selfie');
     expect(savedToday?.clockOutSelfie).toBe('data:image/jpeg;base64,demo_clockout_selfie');
 
+    const uploadedRec = demoStore.uploadSharedPhoto({
+      photoDataUrl: 'data:image/jpeg;base64,shared_team_photo',
+      caption: 'Foto proyek lintas device',
+      category: 'Galeri Tim',
+      uploaderName: emp.fullName,
+      uploaderRole: 'Employee',
+    });
+
+    const sharedNoteRec = demoStore.uploadSharedPhoto({
+      photoDataUrl: '',
+      caption: 'Laporan progres harian lintas device siap ditinjau',
+      category: 'Data & Catatan',
+      uploaderName: emp.fullName,
+      uploaderRole: 'Employee',
+    });
+
+    // Supervisor / other account on another device should see mirrored selfie, uploaded photo, & shared note
     demoStore.loginDemo('demo_uid_sup');
     const supSnap = demoStore.getSnapshot('Supervisor', 'demo_uid_sup');
+    expect(supSnap.sharedPhotos.some((p) => p.photoId === `att_${clockRes.attendanceId}_in`)).toBe(true);
+    expect(supSnap.sharedPhotos.some((p) => p.photoId === uploadedRec.photoId)).toBe(true);
+    expect(
+      supSnap.sharedPhotos.some(
+        (p) => p.photoId === sharedNoteRec.photoId && p.category === 'Data & Catatan'
+      )
+    ).toBe(true);
+
+    demoStore.deleteSharedPhoto(uploadedRec.photoId);
+    demoStore.deleteSharedPhoto(sharedNoteRec.photoId);
+    expect(
+      demoStore.getSnapshot('Supervisor', 'demo_uid_sup').sharedPhotos.some((p) => p.photoId === uploadedRec.photoId)
+    ).toBe(false);
+    expect(
+      demoStore.getSnapshot('Supervisor', 'demo_uid_sup').sharedPhotos.some((p) => p.photoId === sharedNoteRec.photoId)
+    ).toBe(false);
     const pendingLeave = supSnap.leaves.find((l) => l.status === 'Pending');
     expect(pendingLeave).toBeDefined();
     const beforeBal = supSnap.leaveBalances.find((b) => b.employeeId === pendingLeave!.employeeId)!;

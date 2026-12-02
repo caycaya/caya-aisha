@@ -344,6 +344,23 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedPhoto(data) {
+      return data.keys().hasAll(['photoId', 'companyId', 'uploaderUid', 'uploaderName', 'category', 'photoDataUrl', 'recordStatus', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['photoId', 'companyId', 'uploaderUid', 'uploaderName', 'uploaderRole', 'category', 'caption', 'photoDataUrl', 'workDate', 'gpsVerified', 'sourceDevice', 'recordStatus', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.photoId)
+        && isValidId(data.companyId)
+        && data.uploaderUid is string && data.uploaderUid.size() >= 1 && data.uploaderUid.size() <= 128
+        && data.uploaderName is string && data.uploaderName.size() >= 1 && data.uploaderName.size() <= 120
+        && data.category in ['Clock-In', 'Clock-Out', 'Galeri Tim', 'Profil', 'Data & Catatan']
+        && (!('caption' in data) || (data.caption is string && data.caption.size() <= 300))
+        && data.photoDataUrl is string && data.photoDataUrl.size() <= 650000
+        && (data.photoDataUrl.size() >= 10 || ('caption' in data && data.caption is string && data.caption.size() >= 2))
+        && data.recordStatus in ['active', 'archived']
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 0. Connection health check doc
@@ -643,6 +660,24 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    // 18. Shared Photos (Non-PII cross-device & cross-user real-time photo feed)
+    match /shared_photos/{photoId} {
+      allow get: if isValidId(photoId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.recordStatus == 'active';
+      allow create: if isValidId(photoId) && isSignedIn() && isValidSharedPhoto(incoming())
+        && incoming().photoId == photoId
+        && incoming().uploaderUid == request.auth.uid
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(photoId) && isSignedIn() && isValidSharedPhoto(incoming())
+        && incoming().photoId == existing().photoId
+        && incoming().uploaderUid == existing().uploaderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().uploaderUid == request.auth.uid || isHRAdmin());
+      allow delete: if isValidId(photoId) && (isHRAdmin() || (isSignedIn() && existing().uploaderUid == request.auth.uid));
     }
   }
 }

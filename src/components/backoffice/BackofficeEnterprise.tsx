@@ -40,6 +40,7 @@ import {
   type PayslipRecord,
   type PerformanceReviewRecord,
   type PositionRecord,
+  type SharedPhotoRecord,
   type ShiftRecord,
   type SystemSettingsRecord,
   type UserAccountRecord,
@@ -68,6 +69,7 @@ import {
 } from './BackofficeSecondaryViews';
 import { PayslipPrintableModal } from '../PayslipPrintableModal';
 import { AttendancePhotoModal } from '../AttendancePhotoModal';
+import { SharedPhotoGalleryCard } from '../SharedPhotoGalleryCard';
 
 export interface HrmsWorkspaceData {
   company?: CompanyRecord;
@@ -86,6 +88,7 @@ export interface HrmsWorkspaceData {
   performance: PerformanceReviewRecord[];
   announcements: AnnouncementRecord[];
   auditLogs: AuditLogRecord[];
+  sharedPhotos: SharedPhotoRecord[];
   hasPendingWrites: boolean;
   lastSyncedAt?: number;
 }
@@ -705,6 +708,14 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                   </table>
                 </div>
               </div>
+
+              <SharedPhotoGalleryCard
+                photos={data.sharedPhotos}
+                currentUser={currentUser}
+                companyId={data.company?.companyId}
+                isDemoMode={currentUser.uid.startsWith('demo_')}
+                onSwitchToLiveLogin={onLogout}
+              />
             </div>
           )}
 
@@ -923,6 +934,14 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                   </div>
                 </div>
               )}
+
+              <SharedPhotoGalleryCard
+                photos={data.sharedPhotos}
+                currentUser={currentUser}
+                companyId={data.company?.companyId}
+                isDemoMode={currentUser.uid.startsWith('demo_')}
+                onSwitchToLiveLogin={onLogout}
+              />
 
               <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
                 <table className="w-full text-left text-sm">
