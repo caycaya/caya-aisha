@@ -13,8 +13,10 @@ import {
   MapPin,
   Maximize2,
   Receipt,
+  Search,
   Smartphone,
   User,
+  Users,
 } from 'lucide-react';
 import { auth } from '../firebase';
 import {
@@ -59,6 +61,7 @@ type EssTab = 'beranda' | 'presensi' | 'cuti' | 'laporan' | 'profil';
 interface EmployeeFirebasePortalProps {
   currentUser: UserAccountRecord;
   employee: EmployeeRecord | null;
+  employees?: EmployeeRecord[];
   company?: CompanyRecord;
   settings?: SystemSettingsRecord;
   departments: DepartmentRecord[];
@@ -93,6 +96,7 @@ function formatElapsedHms(startDate: Date | null, nowMs: number): string {
 export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
   currentUser,
   employee,
+  employees = [],
   company,
   settings,
   departments,
@@ -124,6 +128,8 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [viewingPayslip, setViewingPayslip] = useState<PayslipRecord | null>(null);
   const [inspectingAttendance, setInspectingAttendance] = useState<AttendanceRecord | null>(null);
+  const [attendanceScope, setAttendanceScope] = useState<'all' | 'mine'>('all');
+  const [attendanceSearch, setAttendanceSearch] = useState('');
 
   // Real-time 1-second clock & active work timer
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -182,10 +188,54 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
     [shifts, activeEmp]
   );
 
+  const isOwnAttendance = (a: AttendanceRecord) =>
+    a.uid === currentUser.uid || a.employeeId === activeEmp.employeeId;
+
+  const myAttendance = useMemo(
+    () => attendance.filter((a) => isOwnAttendance(a)),
+    [attendance, currentUser.uid, activeEmp.employeeId]
+  );
+
+  const resolveAttendanceName = (a: AttendanceRecord): string => {
+    if (a.employeeName) return a.employeeName;
+    if (isOwnAttendance(a)) return activeEmp.fullName || currentUser.displayName;
+    const empMatch = employees.find(
+      (e) => e.employeeId === a.employeeId || (a.uid && e.uid === a.uid)
+    );
+    if (empMatch?.fullName) return empMatch.fullName;
+    const photoMatch = sharedPhotos.find(
+      (p) =>
+        p.photoId === `att_${a.attendanceId}_in` ||
+        p.photoId === `att_${a.attendanceId}_out` ||
+        (a.uid && p.uploaderUid === a.uid)
+    );
+    if (photoMatch?.uploaderName) return photoMatch.uploaderName;
+    return a.employeeId;
+  };
+
   const todayAttendance = useMemo(
-    () =>
-      attendance.find((a) => a.employeeId === activeEmp.employeeId && a.workDate === today),
-    [attendance, activeEmp, today]
+    () => myAttendance.find((a) => a.workDate === today),
+    [myAttendance, today]
+  );
+
+  const filteredTeamAttendance = useMemo(() => {
+    const base = attendanceScope === 'mine' ? myAttendance : attendance;
+    const q = attendanceSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((a) => {
+      const name = resolveAttendanceName(a).toLowerCase();
+      return (
+        name.includes(q) ||
+        a.workDate.toLowerCase().includes(q) ||
+        a.status.toLowerCase().includes(q) ||
+        (a.sourceDevice || '').toLowerCase().includes(q)
+      );
+    });
+  }, [attendance, myAttendance, attendanceScope, attendanceSearch, employees, sharedPhotos]);
+
+  const presentTodayTeamCount = useMemo(
+    () => attendance.filter((a) => a.workDate === today).length,
+    [attendance, today]
   );
 
   const myBalance = useMemo(
@@ -575,7 +625,12 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
 
               <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900">Rekap Absensi Terbaru</h3>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Users className="h-4 w-4 text-emerald-700 shrink-0" />
+                    <h3 className="text-sm font-semibold text-slate-900 truncate">
+                      Presensi Karyawan Terbaru
+                    </h3>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setTab('presensi')}
@@ -590,35 +645,44 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                   </p>
                 ) : (
                   <div className="divide-y divide-slate-100">
-                    {attendance.slice(0, 3).map((a) => (
-                      <div key={a.attendanceId} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2.5 text-xs">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {(a.clockInSelfie || a.clockOutSelfie) && (
-                            <button
-                              type="button"
-                              onClick={() => setInspectingAttendance(a)}
-                              className="shrink-0"
-                            >
-                              <img
-                                src={a.clockOutSelfie || a.clockInSelfie}
-                                alt={`Foto ${a.workDate}`}
-                                referrerPolicy="no-referrer"
-                                className="h-10 w-10 rounded-xl object-cover border border-slate-200"
-                              />
-                            </button>
-                          )}
-                          <div className="min-w-0">
-                            <p className="font-semibold text-slate-900 font-mono tabular-nums">
-                              {formatDateDMY(a.workDate)}
-                            </p>
-                            <p className="text-slate-500 truncate">
-                              Masuk {formatTimeHM(toJsDate(a.clockInAt))} · Pulang {formatTimeHM(toJsDate(a.clockOutAt))}
-                            </p>
+                    {attendance.slice(0, 5).map((a) => {
+                      const empName = resolveAttendanceName(a);
+                      const mine = isOwnAttendance(a);
+                      return (
+                        <div key={a.attendanceId} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2.5 text-xs">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {(a.clockInSelfie || a.clockOutSelfie) && (
+                              <button
+                                type="button"
+                                onClick={() => setInspectingAttendance(a)}
+                                className="shrink-0"
+                              >
+                                <img
+                                  src={a.clockOutSelfie || a.clockInSelfie}
+                                  alt={`Foto ${empName}`}
+                                  referrerPolicy="no-referrer"
+                                  className="h-10 w-10 rounded-xl object-cover border border-slate-200"
+                                />
+                              </button>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {empName}
+                                {mine && (
+                                  <span className="ml-1.5 text-[10px] font-semibold text-emerald-700">
+                                    (Saya)
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-slate-500 font-mono tabular-nums truncate">
+                                {formatDateDMY(a.workDate)} · Masuk {formatTimeHM(toJsDate(a.clockInAt))} · Pulang {formatTimeHM(toJsDate(a.clockOutAt))}
+                              </p>
+                            </div>
                           </div>
+                          <span className="shrink-0 font-semibold text-emerald-700">{a.status}</span>
                         </div>
-                        <span className="shrink-0 font-semibold text-emerald-700">{a.status}</span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -756,15 +820,15 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
 
             <div className="grid grid-cols-3 gap-2.5 text-xs">
               <div className="bg-white rounded-2xl border border-slate-200 p-3">
-                <p className="text-slate-500">Total Rekap</p>
-                <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                  {attendance.length}
+                <p className="text-slate-500">Hadir Hari Ini</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
+                  {presentTodayTeamCount}
                 </p>
               </div>
               <div className="bg-white rounded-2xl border border-slate-200 p-3">
-                <p className="text-slate-500">Tepat Waktu</p>
-                <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
-                  {attendance.filter((a) => a.status === 'Present').length}
+                <p className="text-slate-500">Total Rekap Tim</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+                  {attendance.length}
                 </p>
               </div>
               <div className="bg-white rounded-2xl border border-slate-200 p-3">
@@ -775,19 +839,63 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-4">
-              <h2 className="text-sm font-semibold text-slate-900">Rekap Absensi &amp; Bukti Foto</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Tersinkronisasi real-time · Setiap foto Clock-In/Out langsung masuk ke daftar ini.
-              </p>
-              {attendance.length === 0 ? (
-                <p className="text-xs text-slate-500 mt-3">
-                  Belum ada catatan absensi. Ketuk Foto Clock-In untuk mulai merekam.
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Rekap Presensi Karyawan &amp; Bukti Foto
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Sinkron real-time antar seluruh akun · Lihat kehadiran dan foto presensi rekan kerja.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setAttendanceScope('all')}
+                    className={`px-2.5 py-1 rounded-lg transition-colors ${
+                      attendanceScope === 'all'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Semua Karyawan ({attendance.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAttendanceScope('mine')}
+                    className={`px-2.5 py-1 rounded-lg transition-colors ${
+                      attendanceScope === 'mine'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Saya ({myAttendance.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="search"
+                  value={attendanceSearch}
+                  onChange={(e) => setAttendanceSearch(e.target.value)}
+                  placeholder="Cari nama karyawan, tanggal, atau status presensi..."
+                  className="w-full min-h-[36px] rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              {filteredTeamAttendance.length === 0 ? (
+                <p className="text-xs text-slate-500 mt-2">
+                  Belum ada catatan presensi yang cocok. Ketuk Foto Clock-In untuk mulai merekam.
                 </p>
               ) : (
-                <div className="mt-3 divide-y divide-slate-100">
-                  {attendance.map((a) => {
+                <div className="mt-2 divide-y divide-slate-100">
+                  {filteredTeamAttendance.map((a) => {
                     const isHighlighted = justRecordedId === a.attendanceId;
+                    const mine = isOwnAttendance(a);
+                    const empName = resolveAttendanceName(a);
                     return (
                       <div
                         key={a.attendanceId}
@@ -807,7 +915,7 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                               >
                                 <img
                                   src={a.clockInSelfie}
-                                  alt={`Foto masuk ${a.workDate}`}
+                                  alt={`Foto masuk ${empName}`}
                                   referrerPolicy="no-referrer"
                                   className="h-11 w-11 rounded-xl object-cover border border-slate-200 group-hover:border-emerald-600"
                                 />
@@ -823,7 +931,7 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                               >
                                 <img
                                   src={a.clockOutSelfie}
-                                  alt={`Foto pulang ${a.workDate}`}
+                                  alt={`Foto pulang ${empName}`}
                                   referrerPolicy="no-referrer"
                                   className="h-11 w-11 rounded-xl object-cover border border-emerald-300 group-hover:border-emerald-600"
                                 />
@@ -831,22 +939,32 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <p className="font-semibold text-slate-900 font-mono tabular-nums">
-                              {formatDateDMY(a.workDate)}
+                            <p className="font-semibold text-slate-900 truncate">
+                              {empName}
+                              {mine && (
+                                <span className="ml-1.5 text-[10px] font-semibold text-emerald-700">
+                                  · Saya
+                                </span>
+                              )}
                               {isHighlighted && (
-                                <span className="ml-2 font-sans text-[11px] font-semibold text-emerald-700">
+                                <span className="ml-1.5 font-sans text-[11px] font-semibold text-emerald-700">
                                   · Baru tercatat
                                 </span>
                               )}
                             </p>
+                            <p className="text-slate-600 font-mono tabular-nums mt-0.5 truncate">
+                              {formatDateDMY(a.workDate)} · Masuk {formatTimeHM(toJsDate(a.clockInAt))} · Pulang {formatTimeHM(toJsDate(a.clockOutAt))}
+                            </p>
                             <p className="text-slate-500 mt-0.5 truncate">
-                              Masuk {formatTimeHM(toJsDate(a.clockInAt))} · Pulang {formatTimeHM(toJsDate(a.clockOutAt))} · {a.status}
+                              {a.status}
+                              {a.lateMinutes ? ` (${a.lateMinutes} mnt)` : ''}
+                              {a.sourceDevice ? ` · ${a.sourceDevice}` : ''}
                             </p>
                           </div>
                         </div>
                         <div className="flex flex-col items-end gap-1 shrink-0">
                           <span className="text-slate-500">{a.gpsVerified ? 'GPS Valid' : 'Luar Area'}</span>
-                          {a.correctionStatus === 'None' ? (
+                          {mine && a.correctionStatus === 'None' ? (
                             <button
                               type="button"
                               onClick={() =>
@@ -859,9 +977,9 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
                             >
                               Ajukan Koreksi
                             </button>
-                          ) : (
+                          ) : a.correctionStatus && a.correctionStatus !== 'None' ? (
                             <span className="font-medium text-amber-700">Koreksi: {a.correctionStatus}</span>
-                          )}
+                          ) : null}
                         </div>
                       </div>
                     );
@@ -1369,7 +1487,12 @@ export const EmployeeFirebasePortal: React.FC<EmployeeFirebasePortalProps> = ({
       {inspectingAttendance && (
         <AttendancePhotoModal
           record={inspectingAttendance}
-          employee={activeEmp || undefined}
+          employee={
+            isOwnAttendance(inspectingAttendance)
+              ? activeEmp || undefined
+              : employees.find((e) => e.employeeId === inspectingAttendance.employeeId)
+          }
+          employeeName={resolveAttendanceName(inspectingAttendance)}
           onClose={() => setInspectingAttendance(null)}
         />
       )}

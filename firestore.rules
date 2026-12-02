@@ -139,10 +139,12 @@ service cloud.firestore {
 
     function isValidAttendance(data) {
       return data.keys().hasAll(['attendanceId', 'companyId', 'employeeId', 'uid', 'workDate', 'clockInAt', 'status', 'recordStatus', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['attendanceId', 'companyId', 'employeeId', 'uid', 'workDate', 'shiftId', 'clockInAt', 'clockOutAt', 'clockInLat', 'clockInLng', 'clockOutLat', 'clockOutLng', 'gpsVerified', 'clockInSelfie', 'clockOutSelfie', 'lateMinutes', 'workMinutes', 'status', 'correctionStatus', 'correctionReason', 'sourceDevice', 'recordStatus', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['attendanceId', 'companyId', 'employeeId', 'employeeName', 'departmentName', 'uid', 'workDate', 'shiftId', 'clockInAt', 'clockOutAt', 'clockInLat', 'clockInLng', 'clockOutLat', 'clockOutLng', 'gpsVerified', 'clockInSelfie', 'clockOutSelfie', 'lateMinutes', 'workMinutes', 'status', 'correctionStatus', 'correctionReason', 'sourceDevice', 'recordStatus', 'createdBy', 'createdAt', 'updatedAt'])
         && isValidId(data.attendanceId)
         && isValidId(data.companyId)
         && isValidId(data.employeeId)
+        && (!('employeeName' in data) || (data.employeeName is string && data.employeeName.size() <= 120))
+        && (!('departmentName' in data) || (data.departmentName is string && data.departmentName.size() <= 100))
         && data.uid is string && data.uid.size() <= 128
         && data.workDate is string && data.workDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && data.clockInAt is timestamp
@@ -452,10 +454,10 @@ service cloud.firestore {
       allow delete: if isValidId(positionId) && isSuperAdmin();
     }
 
-    // 6. Attendance (Composite ID {employeeId}_{workDate} prevents duplicates)
+    // 6. Attendance (Composite ID {employeeId}_{workDate} prevents duplicates; readable across employees)
     match /attendance/{attendanceId} {
-      allow get: if isValidId(attendanceId) && (isBackoffice() || (isSignedIn() && resource.data.uid == request.auth.uid));
-      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBackoffice());
+      allow get: if isValidId(attendanceId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.recordStatus == 'active';
       allow create: if isValidId(attendanceId) && isValidAttendance(incoming())
         && attendanceId == (incoming().employeeId + '_' + incoming().workDate)
         && incoming().attendanceId == attendanceId

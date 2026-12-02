@@ -86,4 +86,10 @@ describe('Firestore Security Rules — Dirty Dozen Guard Verification', () => {
     expect(rulesText).toContain('data.photoDataUrl.size() <= 650000');
     expect(rulesText).toContain("'Data & Catatan'");
   });
+
+  it('12. Allows any signed-in employee to view active team attendance while keeping writes owner/HR-only', () => {
+    expect(rulesText).toContain("allow get: if isValidId(attendanceId) && isSignedIn();");
+    expect(rulesText).toContain("allow list: if isSignedIn() && resource.data.recordStatus == 'active';");
+    expect(rulesText).toContain('incoming().uid == request.auth.uid && incoming().clockInAt == request.time');
+  });
 });

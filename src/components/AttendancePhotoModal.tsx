@@ -7,14 +7,17 @@ import { formatDateDMY, formatTimeHM } from '../utils/dateFormat';
 interface AttendancePhotoModalProps {
   record: AttendanceRecord;
   employee?: EmployeeRecord;
+  employeeName?: string;
   onClose: () => void;
 }
 
 export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
   record,
   employee,
+  employeeName,
   onClose,
 }) => {
+  const displayName = employeeName || employee?.fullName || record.employeeName || record.employeeId;
   const clockInTime = formatTimeHM(toJsDate(record.clockInAt));
   const clockOutTime = formatTimeHM(toJsDate(record.clockOutAt));
   const durationLabel = record.workMinutes
@@ -27,7 +30,7 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <div className="min-w-0">
             <h3 className="text-base font-bold text-slate-900 truncate">
-              Bukti Absensi Foto · {employee?.fullName || record.employeeId}
+              Bukti Absensi Foto · {displayName}
             </h3>
             <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
               {formatDateDMY(record.workDate)} · Status: {record.status}
@@ -57,7 +60,7 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
                 {record.clockInSelfie ? (
                   <img
                     src={record.clockInSelfie}
-                    alt={`Selfie masuk ${employee?.fullName || record.employeeId}`}
+                    alt={`Selfie masuk ${displayName}`}
                     referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                   />
@@ -86,7 +89,7 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
                 {record.clockOutSelfie ? (
                   <img
                     src={record.clockOutSelfie}
-                    alt={`Selfie pulang ${employee?.fullName || record.employeeId}`}
+                    alt={`Selfie pulang ${displayName}`}
                     referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                   />

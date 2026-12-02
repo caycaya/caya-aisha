@@ -661,7 +661,7 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                         const emp = data.employees.find((e) => e.employeeId === a.employeeId);
                         return (
                           <tr key={a.attendanceId}>
-                            <td className="py-3 font-medium text-slate-900">{emp?.fullName || a.employeeId}</td>
+                            <td className="py-3 font-medium text-slate-900">{emp?.fullName || a.employeeName || a.employeeId}</td>
                             <td className="py-3">
                               {a.clockInSelfie || a.clockOutSelfie ? (
                                 <button
@@ -922,7 +922,7 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                             </div>
                             <div className="p-2.5">
                               <p className="text-xs font-semibold text-slate-900 truncate">
-                                {emp?.fullName || a.employeeId}
+                                {emp?.fullName || a.employeeName || a.employeeId}
                               </p>
                               <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
                                 {formatDateDMY(a.workDate)} · {formatTimeHM(toJsDate(a.clockInAt))}
@@ -960,7 +960,7 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
                       const emp = data.employees.find((e) => e.employeeId === a.employeeId);
                       return (
                         <tr key={a.attendanceId} className="hover:bg-slate-50/60">
-                          <td className="px-5 py-3.5 font-medium text-slate-900">{emp?.fullName || a.employeeId}</td>
+                          <td className="px-5 py-3.5 font-medium text-slate-900">{emp?.fullName || a.employeeName || a.employeeId}</td>
                           <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-600">{formatDateDMY(a.workDate)}</td>
                           <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-800">
                             {formatTimeHM(toJsDate(a.clockInAt))} – {formatTimeHM(toJsDate(a.clockOutAt))}
@@ -1407,6 +1407,10 @@ export const BackofficeEnterprise: React.FC<BackofficeEnterpriseProps> = ({
         <AttendancePhotoModal
           record={inspectingAttendance}
           employee={data.employees.find((e) => e.employeeId === inspectingAttendance.employeeId)}
+          employeeName={
+            data.employees.find((e) => e.employeeId === inspectingAttendance.employeeId)?.fullName ||
+            inspectingAttendance.employeeName
+          }
           onClose={() => setInspectingAttendance(null)}
         />
       )}

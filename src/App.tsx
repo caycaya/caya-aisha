@@ -370,12 +370,13 @@ function AppContent() {
       <EmployeeFirebasePortal
         currentUser={activeAccount}
         employee={resolvedEmployee}
+        employees={workspace.employees}
         company={workspace.company}
         settings={workspace.settings}
         departments={workspace.departments}
         positions={workspace.positions}
         shifts={workspace.shifts}
-        attendance={workspace.attendance.filter((a) => a.uid === activeUid || a.employeeId === effectiveEmpId)}
+        attendance={workspace.attendance}
         leaves={workspace.leaves.filter((l) => l.uid === activeUid || l.employeeId === effectiveEmpId)}
         leaveBalances={workspace.leaveBalances.filter((b) => b.uid === activeUid || b.employeeId === effectiveEmpId)}
         overtime={workspace.overtime.filter((o) => o.uid === activeUid || o.employeeId === effectiveEmpId)}

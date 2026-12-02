@@ -781,6 +781,12 @@ export function subscribeHrmsWorkspace(
     (items, pending) => callbacks.onSharedPhotos?.(sortByTimestampDesc(items), pending)
   );
 
+  watch<AttendanceRecord>(
+    query(collection(db, 'attendance'), where('recordStatus', '==', 'active'), limit(250)),
+    'attendance',
+    (items, pending) => callbacks.onAttendance?.(sortAttendanceDesc(items), pending)
+  );
+
   if (isUserAdmin) {
     watch<UserAccountRecord>(query(collection(db, 'users')), 'users', (items) =>
       callbacks.onUsers?.(items)
@@ -796,11 +802,6 @@ export function subscribeHrmsWorkspace(
   if (isBackoffice) {
     watch<EmployeeRecord>(collection(db, 'employees'), 'employees', (items, pending) =>
       callbacks.onEmployees?.(items, pending)
-    );
-    watch<AttendanceRecord>(
-      query(collection(db, 'attendance'), orderBy('workDate', 'desc'), limit(250)),
-      'attendance',
-      (items, pending) => callbacks.onAttendance?.(sortAttendanceDesc(items), pending)
     );
     watch<LeaveRequestRecord>(
       query(collection(db, 'leave_requests'), orderBy('createdAt', 'desc'), limit(200)),
@@ -847,11 +848,6 @@ export function subscribeHrmsWorkspace(
         }
       );
     }
-    watch<AttendanceRecord>(
-      query(collection(db, 'attendance'), where('uid', '==', uid), limit(90)),
-      'attendance',
-      (items, pending) => callbacks.onAttendance?.(sortAttendanceDesc(items), pending)
-    );
     watch<LeaveRequestRecord>(
       query(collection(db, 'leave_requests'), where('uid', '==', uid), limit(60)),
       'leave_requests',
@@ -1266,6 +1262,7 @@ export async function submitClockIn(params: {
         attendanceId,
         companyId: params.employee.companyId || DEFAULT_COMPANY_ID,
         employeeId: params.employee.employeeId,
+        employeeName: trimStr(params.employee.fullName || 'Karyawan', FIELD_LIMITS.fullNameMax),
         uid,
         workDate,
         shiftId: params.shift?.shiftId || params.employee.shiftId || 'shift_reg',

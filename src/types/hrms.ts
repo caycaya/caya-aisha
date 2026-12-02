@@ -134,6 +134,8 @@ export interface AttendanceRecord {
   attendanceId: string; // deterministic: {employeeId}_{workDate}
   companyId: string;
   employeeId: string;
+  employeeName?: string;
+  departmentName?: string;
   uid: string;
   workDate: string; // YYYY-MM-DD
   shiftId?: string;

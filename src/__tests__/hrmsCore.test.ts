@@ -161,6 +161,9 @@ describe('Instant Demo Accounts & Local Sandbox Store', () => {
     const empSnap = demoStore.getSnapshot('Employee', 'demo_uid_emp');
     const emp = empSnap.employees[0];
     expect(emp).toBeDefined();
+    // Employee can also view colleagues' attendance records
+    expect(empSnap.attendance.some((a) => a.employeeId === 'emp_004' && a.employeeName === 'Dimas Santoso')).toBe(true);
+    expect(empSnap.attendance.some((a) => a.employeeId === 'emp_003' && a.employeeName === 'Nadia Kusuma Putri')).toBe(true);
 
     const clockRes = demoStore.clockIn({
       employee: emp,

@@ -308,7 +308,7 @@ function buildInitialDemoState(): DemoDbState {
   const clockInToday830 = `${today}T08:26:00`;
   const attendance: AttendanceRecord[] = [
     {
-      attendanceId: `emp_004_${today}`, companyId: COMPANY_ID, employeeId: 'emp_004', uid: 'demo_uid_sup',
+      attendanceId: `emp_004_${today}`, companyId: COMPANY_ID, employeeId: 'emp_004', employeeName: 'Dimas Santoso', uid: 'demo_uid_sup',
       workDate: today, shiftId: 'shift_ops_pagi', clockInAt: `${today}T06:58:00`,
       clockInLat: -6.225, clockInLng: 106.8097, gpsVerified: true,
       clockInSelfie: '/src/assets/images/avatar_emp_3_1795590993422.jpg',
@@ -317,7 +317,7 @@ function buildInitialDemoState(): DemoDbState {
       recordStatus: 'active', createdBy: 'demo_uid_sup',
     },
     {
-      attendanceId: `emp_003_${today}`, companyId: COMPANY_ID, employeeId: 'emp_003', uid: '',
+      attendanceId: `emp_003_${today}`, companyId: COMPANY_ID, employeeId: 'emp_003', employeeName: 'Nadia Kusuma Putri', uid: '',
       workDate: today, shiftId: 'shift_reg', clockInAt: `${today}T08:52:00`,
       clockInLat: -6.2252, clockInLng: 106.8095, gpsVerified: true,
       clockInSelfie: '/src/assets/images/avatar_emp_2_1795590994249.jpg',
@@ -326,7 +326,7 @@ function buildInitialDemoState(): DemoDbState {
       recordStatus: 'active', createdBy: 'demo_seed',
     },
     {
-      attendanceId: `emp_002_2026-11-23`, companyId: COMPANY_ID, employeeId: 'emp_002', uid: 'demo_uid_emp',
+      attendanceId: `emp_002_2026-11-23`, companyId: COMPANY_ID, employeeId: 'emp_002', employeeName: 'Raka Pratama Wijaya', uid: 'demo_uid_emp',
       workDate: '2026-11-23', shiftId: 'shift_reg', clockInAt: clockInToday830, clockOutAt: `${today}T17:38:00`,
       clockInLat: -6.225, clockInLng: 106.8097, gpsVerified: true,
       clockInSelfie: '/src/assets/images/avatar_emp_1_1795590992124.jpg',
@@ -697,7 +697,7 @@ class DemoSessionManager {
       departments: this.state.departments,
       positions: this.state.positions,
       shifts: this.state.shifts,
-      attendance: isBackoffice ? this.state.attendance : this.state.attendance.filter((a) => a.uid === uid),
+      attendance: this.state.attendance.filter((a) => a.recordStatus === 'active'),
       leaves: isBackoffice ? this.state.leaves : this.state.leaves.filter((l) => l.uid === uid),
       leaveBalances: isBackoffice ? this.state.leaveBalances : this.state.leaveBalances.filter((b) => b.uid === uid),
       overtime: isBackoffice ? this.state.overtime : this.state.overtime.filter((o) => o.uid === uid),
@@ -824,6 +824,7 @@ class DemoSessionManager {
       attendanceId,
       companyId: params.employee.companyId,
       employeeId: params.employee.employeeId,
+      employeeName: params.employee.fullName,
       uid: params.employee.uid || this.getActiveDemoUid() || 'demo',
       workDate,
       shiftId: params.shift?.shiftId || params.employee.shiftId || 'shift_reg',
