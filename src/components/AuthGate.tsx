@@ -29,14 +29,14 @@ export type PortalPreference = 'backoffice' | 'employee';
 interface AuthGateProps {
   portalPreference: PortalPreference;
   onPortalPreferenceChange: (pref: PortalPreference) => void;
-  onSandboxOnlineSelect: (persona: DemoPersona) => void;
+  onDemoLogin: (persona: DemoPersona) => void;
   authError: string | null;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   portalPreference,
   onPortalPreferenceChange,
-  onSandboxOnlineSelect,
+  onDemoLogin,
   authError,
 }) => {
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'reset'>('login');
@@ -68,25 +68,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
     } catch (err: unknown) {
-      onSandboxOnlineSelect({
-        id: 'clear_pending',
-        label: '',
-        subtitle: '',
-        portal: portalPreference,
-        userAccount: {
-          uid: '',
-          companyId: '',
-          email: '',
-          displayName: '',
-          role: 'Employee',
-          status: 'active',
-          recordStatus: 'active',
-          createdBy: '',
-        },
-      });
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user') {
         setLocalError('Jendela login Google ditutup sebelum proses selesai.');
+      } else if (code === 'auth/popup-blocked') {
+        setLocalError('Popup login Google diblokir oleh browser. Izinkan popup untuk situs ini atau gunakan Akun Demo Sandbox di sebelah kiri.');
       } else {
         setLocalError(err instanceof Error ? err.message : 'Login Google gagal.');
       }
@@ -95,10 +81,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
-  const handleSandboxOnlineClick = async (persona: DemoPersona) => {
+  const handleDemoClick = (persona: DemoPersona) => {
+    setLocalError(null);
+    setInfoMsg(null);
     onPortalPreferenceChange(persona.portal);
-    onSandboxOnlineSelect(persona);
-    await handleGoogleLogin();
+    onDemoLogin(persona);
   };
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
@@ -257,14 +244,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
                 <Database className="h-4 w-4 text-emerald-700 shrink-0" />
-                <span>Sandbox Online — Cloud Firestore (Real-Time Lintas Perangkat)</span>
+                <span>Akun Demo Sandbox (Online Real-Time · Tanpa Email Pribadi)</span>
               </div>
               <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
-                Online Server
+                Online · 1 Klik
               </span>
             </div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
-              Pilih peran untuk masuk secara <strong>online ke Cloud Firestore</strong> via Akun Google. Semua perubahan data dan foto tersimpan permanen di server dan langsung terlihat di perangkat lain.
+              Pilih akun demo di bawah ini untuk langsung masuk <strong>tanpa memasukkan email pribadi</strong>. Data presensi, foto selfie, tambah/ubah/hapus karyawan, dan payroll tersimpan online dan langsung tersinkron ke perangkat lain.
             </p>
             <div className="divide-y divide-slate-100">
               {[...DEMO_PERSONAS]
@@ -283,11 +270,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => handleSandboxOnlineClick(persona)}
+                      onClick={() => handleDemoClick(persona)}
                       className="shrink-0 min-h-[34px] whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white hover:border-emerald-700 disabled:opacity-50 transition-colors"
                     >
                       <Play className="h-3 w-3" />
-                      <span>{busy ? 'Menghubungkan...' : 'Masuk Online'}</span>
+                      <span>Masuk Demo</span>
                     </button>
                   </div>
                 ))}

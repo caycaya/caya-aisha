@@ -553,6 +553,12 @@ class DemoSessionManager {
   private activeDemoUid: string | null = null;
   private listeners = new Set<() => void>();
   private channel: BroadcastChannel | null = null;
+  private sse: EventSource | null = null;
+  private pollTimer: number | null = null;
+  private serverVersion = 0;
+  private lastSyncedAt = 0;
+  private hasPendingWrites = false;
+  private syncRefCount = 0;
 
   constructor() {
     this.state = this.loadState();
@@ -622,6 +628,172 @@ class DemoSessionManager {
     this.listeners.forEach((fn) => fn());
   }
 
+  private applyServerSnapshot(serverState: Partial<DemoDbState>, version?: number) {
+    const fallback = buildInitialDemoState();
+    this.state = {
+      ...fallback,
+      ...serverState,
+      sharedPhotos: Array.isArray(serverState.sharedPhotos) ? serverState.sharedPhotos : fallback.sharedPhotos,
+    };
+    if (typeof version === 'number') {
+      this.serverVersion = version;
+    }
+    this.lastSyncedAt = Date.now();
+    this.hasPendingWrites = false;
+    this.persistAndNotify();
+  }
+
+  async refreshFromServer(): Promise<void> {
+    if (typeof fetch === 'undefined') return;
+    try {
+      const res = await fetch('/api/sandbox/state', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { version?: number; state?: Partial<DemoDbState> };
+      if (data?.state && (typeof data.version !== 'number' || data.version >= this.serverVersion)) {
+        this.applyServerSnapshot(data.state, data.version);
+      }
+    } catch {
+      // Keep current cached state when offline
+    }
+  }
+
+  startOnlineSync(): () => void {
+    this.syncRefCount += 1;
+    if (typeof window !== 'undefined' && this.syncRefCount === 1) {
+      void this.refreshFromServer();
+
+      if (typeof EventSource !== 'undefined') {
+        try {
+          const es = new EventSource('/api/sandbox/stream');
+          const onRemoteUpdate = (ev: Event) => {
+            try {
+              const parsed = JSON.parse((ev as MessageEvent).data || '{}') as { version?: number };
+              if (typeof parsed.version !== 'number' || parsed.version > this.serverVersion) {
+                void this.refreshFromServer();
+              } else {
+                this.lastSyncedAt = Date.now();
+                this.listeners.forEach((fn) => fn());
+              }
+            } catch {
+              void this.refreshFromServer();
+            }
+          };
+          es.addEventListener('update', onRemoteUpdate);
+          es.addEventListener('sync', onRemoteUpdate);
+          this.sse = es;
+        } catch {
+          this.sse = null;
+        }
+      }
+
+      this.pollTimer = window.setInterval(() => {
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+          void this.refreshFromServer();
+        }
+      }, 4500);
+    }
+
+    return () => {
+      this.syncRefCount = Math.max(0, this.syncRefCount - 1);
+      if (this.syncRefCount === 0) {
+        this.stopOnlineSync();
+      }
+    };
+  }
+
+  stopOnlineSync() {
+    if (this.sse) {
+      try {
+        this.sse.close();
+      } catch {
+        // ignore
+      }
+      this.sse = null;
+    }
+    if (this.pollTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  async executeOnlineAction<T = unknown>(
+    action: string,
+    payload: Record<string, unknown>,
+    actorRole: string
+  ): Promise<T> {
+    const persona = this.getActivePersona();
+    const actorUid = persona?.userAccount.uid || 'demo';
+    this.hasPendingWrites = true;
+    this.listeners.forEach((fn) => fn());
+
+    try {
+      const res = await fetch('/api/sandbox/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          payload,
+          actorUid,
+          actorRole,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        version?: number;
+        state?: Partial<DemoDbState>;
+        result?: T;
+      };
+      if (!res.ok) {
+        this.hasPendingWrites = false;
+        this.listeners.forEach((fn) => fn());
+        throw new Error(json?.error || `Permintaan sandbox gagal (${res.status}).`);
+      }
+      if (json.state) {
+        this.applyServerSnapshot(json.state, json.version);
+      } else {
+        this.hasPendingWrites = false;
+        this.lastSyncedAt = Date.now();
+        this.listeners.forEach((fn) => fn());
+      }
+      return (json.result as T);
+    } catch (err) {
+      this.hasPendingWrites = false;
+      this.listeners.forEach((fn) => fn());
+      throw err;
+    }
+  }
+
+  async resetOnlineDemoData(): Promise<void> {
+    this.hasPendingWrites = true;
+    this.listeners.forEach((fn) => fn());
+    try {
+      const res = await fetch('/api/sandbox/reset', { method: 'POST' });
+      const json = (await res.json()) as {
+        error?: string;
+        version?: number;
+        state?: Partial<DemoDbState>;
+      };
+      if (!res.ok) {
+        throw new Error(json?.error || 'Gagal mereset data demo di server.');
+      }
+      if (json.state) {
+        this.applyServerSnapshot(json.state, json.version);
+      }
+    } finally {
+      this.hasPendingWrites = false;
+      this.listeners.forEach((fn) => fn());
+    }
+  }
+
+  getSyncMeta() {
+    return {
+      hasPendingWrites: this.hasPendingWrites,
+      lastSyncedAt: this.lastSyncedAt || Date.now(),
+      serverVersion: this.serverVersion,
+    };
+  }
+
   getActiveDemoUid(): string | null {
     try {
       if (typeof sessionStorage !== 'undefined') {
@@ -664,6 +836,7 @@ class DemoSessionManager {
 
   logoutDemo() {
     this.activeDemoUid = null;
+    this.stopOnlineSync();
     try {
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.removeItem(DEMO_ACTIVE_UID_KEY);

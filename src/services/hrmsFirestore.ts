@@ -143,22 +143,27 @@ export async function syncAuthenticatedUserProfile(): Promise<{
     );
     if (!empByUid.empty) {
       matchedEmployee = empByUid.docs[0].data() as EmployeeRecord;
-    } else if (email) {
-      const empByEmail = await getDocs(
-        query(collection(db, 'employees'), where('email', '==', email), limit(1))
-      );
-      if (!empByEmail.empty) {
-        const empDoc = empByEmail.docs[0];
-        const empData = empDoc.data() as EmployeeRecord;
-        if (!empData.uid) {
-          await updateDoc(doc(db, 'employees', empDoc.id), {
-            uid,
-            updatedAt: serverTimestamp(),
-          });
-          matchedEmployee = { ...empData, uid };
-        } else {
-          matchedEmployee = empData;
+    } else if (fbUser.email || email) {
+      const lookupEmail = fbUser.email || email;
+      try {
+        const empByEmail = await getDocs(
+          query(collection(db, 'employees'), where('email', '==', lookupEmail), limit(1))
+        );
+        if (!empByEmail.empty) {
+          const empDoc = empByEmail.docs[0];
+          const empData = empDoc.data() as EmployeeRecord;
+          if (!empData.uid) {
+            await updateDoc(doc(db, 'employees', empDoc.id), {
+              uid,
+              updatedAt: serverTimestamp(),
+            });
+            matchedEmployee = { ...empData, uid };
+          } else {
+            matchedEmployee = empData;
+          }
         }
+      } catch {
+        // Non-employee personal accounts may not match an employee record; continue to user profile provisioning
       }
     }
   } catch (error) {
@@ -816,16 +821,18 @@ export function subscribeHrmsWorkspace(
   callbacks: HrmsSubscriptions
 ): () => void {
   if (isDemoSessionActive()) {
-    return demoStore.subscribe(() => {
+    const stopOnline = demoStore.startOnlineSync();
+    const unsubDemo = demoStore.subscribe(() => {
       const snap = demoStore.getSnapshot(role, uid);
-      callbacks.onCompanies?.([snap.company], false);
+      const meta = demoStore.getSyncMeta();
+      callbacks.onCompanies?.([snap.company], meta.hasPendingWrites);
       callbacks.onSettings?.([snap.settings]);
       callbacks.onUsers?.(snap.users);
-      callbacks.onEmployees?.(snap.employees, false);
+      callbacks.onEmployees?.(snap.employees, meta.hasPendingWrites);
       callbacks.onDepartments?.(snap.departments);
       callbacks.onPositions?.(snap.positions);
       callbacks.onShifts?.(snap.shifts);
-      callbacks.onAttendance?.(sortAttendanceDesc(snap.attendance), false);
+      callbacks.onAttendance?.(sortAttendanceDesc(snap.attendance), meta.hasPendingWrites);
       callbacks.onLeaves?.(snap.leaves);
       callbacks.onLeaveBalances?.(snap.leaveBalances);
       callbacks.onOvertime?.(snap.overtime);
@@ -835,13 +842,17 @@ export function subscribeHrmsWorkspace(
       callbacks.onAnnouncements?.(snap.announcements);
       callbacks.onNotifications?.(snap.notifications);
       callbacks.onAuditLogs?.(snap.auditLogs);
-      callbacks.onSharedPhotos?.(sortByTimestampDesc(snap.sharedPhotos), false);
+      callbacks.onSharedPhotos?.(sortByTimestampDesc(snap.sharedPhotos), meta.hasPendingWrites);
       callbacks.onSyncState?.({
-        hasPendingWrites: false,
+        hasPendingWrites: meta.hasPendingWrites,
         fromCache: false,
-        lastSyncedAt: Date.now(),
+        lastSyncedAt: meta.lastSyncedAt,
       });
     });
+    return () => {
+      unsubDemo();
+      stopOnline();
+    };
   }
 
   const unsubs: Unsubscribe[] = [];
@@ -1065,7 +1076,7 @@ export async function saveEmployeeRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.saveEmployee(payload, isNew, actorRole);
+    await demoStore.executeOnlineAction('saveEmployee', { record: payload, isNew }, actorRole);
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -1169,7 +1180,7 @@ export async function deleteEmployeeRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteEmployee(employeeId, fullName, actorRole);
+    await demoStore.executeOnlineAction('deleteEmployee', { employeeId, fullName }, actorRole);
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -1205,7 +1216,11 @@ export async function updateUserAccountRoleStatus(
   employeeId?: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.updateUserRole(targetUid, role, status, actorRole, employeeId);
+    await demoStore.executeOnlineAction(
+      'updateUserRole',
+      { targetUid, role, status, employeeId },
+      actorRole
+    );
     return;
   }
   const path = `users/${targetUid}`;
@@ -1234,7 +1249,7 @@ export async function deleteUserAccountRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteUserAccount(targetUid, actorRole);
+    await demoStore.executeOnlineAction('deleteUserAccount', { targetUid }, actorRole);
     return;
   }
   const cleanUid = sanitizeId(targetUid, 'usr');
@@ -1266,7 +1281,11 @@ export async function updateOwnProfileRecord(params: {
     throw new Error('Nama tampilan tidak boleh kosong.');
   }
   if (isDemoSessionActive()) {
-    demoStore.updateOwnProfile({ ...params, displayName: cleanName });
+    await demoStore.executeOnlineAction(
+      'updateOwnProfile',
+      { ...params, displayName: cleanName },
+      'Employee'
+    );
     return;
   }
   const authUid = auth.currentUser?.uid;
@@ -1301,7 +1320,7 @@ export async function saveDepartmentRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.saveDepartment(payload, isNew, actorRole);
+    await demoStore.executeOnlineAction('saveDepartment', { record: payload, isNew }, actorRole);
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -1349,7 +1368,7 @@ export async function deleteDepartmentRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteDepartment(departmentId, name, actorRole);
+    await demoStore.executeOnlineAction('deleteDepartment', { departmentId, name }, actorRole);
     return;
   }
   const cleanId = sanitizeId(departmentId, 'dept');
@@ -1375,7 +1394,7 @@ export async function savePositionRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.savePosition(payload, isNew, actorRole);
+    await demoStore.executeOnlineAction('savePosition', { record: payload, isNew }, actorRole);
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -1425,7 +1444,7 @@ export async function deletePositionRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deletePosition(positionId, title, actorRole);
+    await demoStore.executeOnlineAction('deletePosition', { positionId, title }, actorRole);
     return;
   }
   const cleanId = sanitizeId(positionId, 'pos');
@@ -1451,7 +1470,7 @@ export async function saveShiftRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.saveShift(payload, isNew, actorRole);
+    await demoStore.executeOnlineAction('saveShift', { record: payload, isNew }, actorRole);
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -1504,7 +1523,7 @@ export async function deleteShiftRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteShift(shiftId, name, actorRole);
+    await demoStore.executeOnlineAction('deleteShift', { shiftId, name }, actorRole);
     return;
   }
   const cleanId = sanitizeId(shiftId, 'shift');
@@ -1538,7 +1557,12 @@ export async function submitClockIn(params: {
   sourceDevice?: string;
 }): Promise<{ attendanceId: string; status: 'Present' | 'Late'; lateMinutes: number; gpsVerified: boolean }> {
   if (isDemoSessionActive()) {
-    return demoStore.clockIn(params);
+    return demoStore.executeOnlineAction<{
+      attendanceId: string;
+      status: 'Present' | 'Late';
+      lateMinutes: number;
+      gpsVerified: boolean;
+    }>('clockIn', { ...params }, 'Employee');
   }
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Autentikasi diperlukan.');
@@ -1640,7 +1664,7 @@ export async function submitClockOut(params: {
   selfieDataUrl?: string;
 }): Promise<{ workMinutes: number }> {
   if (isDemoSessionActive()) {
-    return demoStore.clockOut(params);
+    return demoStore.executeOnlineAction<{ workMinutes: number }>('clockOut', { ...params }, 'Employee');
   }
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Autentikasi diperlukan.');
@@ -1719,7 +1743,7 @@ export async function requestAttendanceCorrection(
   reason: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.requestCorrection(attendanceId, reason);
+    await demoStore.executeOnlineAction('requestCorrection', { attendanceId, reason }, 'Employee');
     return;
   }
   const path = `attendance/${attendanceId}`;
@@ -1741,7 +1765,11 @@ export async function resolveAttendanceCorrection(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.resolveCorrection(attendanceId, decision, newStatus, actorRole);
+    await demoStore.executeOnlineAction(
+      'resolveCorrection',
+      { attendanceId, decision, newStatus },
+      actorRole
+    );
     return;
   }
   const path = `attendance/${attendanceId}`;
@@ -1775,7 +1803,7 @@ export async function saveManualAttendanceRecord(params: {
   actorRole: string;
 }): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.saveManualAttendance(params);
+    await demoStore.executeOnlineAction('saveManualAttendance', { ...params }, params.actorRole);
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -1846,7 +1874,7 @@ export async function deleteAttendanceRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteAttendance(attendanceId, actorRole);
+    await demoStore.executeOnlineAction('deleteAttendance', { attendanceId }, actorRole);
     return;
   }
   const cleanId = sanitizeId(attendanceId, 'att');
@@ -1875,7 +1903,7 @@ export async function submitLeaveRequest(params: {
   reason: string;
 }): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.submitLeave(params);
+    await demoStore.executeOnlineAction('submitLeave', { ...params }, 'Employee');
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -1914,7 +1942,7 @@ export async function updateLeaveRequestRecord(params: {
   reason: string;
 }): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.updateLeave(params);
+    await demoStore.executeOnlineAction('updateLeave', { ...params }, 'Employee');
     return;
   }
   const cleanId = sanitizeId(params.leaveRequestId, 'lv');
@@ -1938,7 +1966,7 @@ export async function deleteLeaveRequestRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteLeave(leaveRequestId, actorRole);
+    await demoStore.executeOnlineAction('deleteLeave', { leaveRequestId }, actorRole);
     return;
   }
   const cleanId = sanitizeId(leaveRequestId, 'lv');
@@ -1968,7 +1996,15 @@ export async function decideLeaveRequest(params: {
   actorRole: string;
 }): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.decideLeave(params);
+    await demoStore.executeOnlineAction(
+      'decideLeave',
+      {
+        leave: params.leave,
+        decision: params.decision,
+        rejectionReason: params.rejectionReason,
+      },
+      params.actorRole
+    );
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -2053,7 +2089,7 @@ export async function submitOvertimeRequest(params: {
   reason: string;
 }): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.submitOvertime(params);
+    await demoStore.executeOnlineAction('submitOvertime', { ...params }, 'Employee');
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -2089,7 +2125,15 @@ export async function decideOvertimeRequest(params: {
   actorRole: string;
 }): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.decideOvertime(params);
+    await demoStore.executeOnlineAction(
+      'decideOvertime',
+      {
+        overtime: params.overtime,
+        decision: params.decision,
+        rejectionReason: params.rejectionReason,
+      },
+      params.actorRole
+    );
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -2134,7 +2178,7 @@ export async function updateOvertimeRequestRecord(params: {
   reason: string;
 }): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.updateOvertime(params);
+    await demoStore.executeOnlineAction('updateOvertime', { ...params }, 'Employee');
     return;
   }
   const cleanId = sanitizeId(params.overtimeId, 'ot');
@@ -2158,7 +2202,7 @@ export async function deleteOvertimeRequestRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteOvertime(overtimeId, actorRole);
+    await demoStore.executeOnlineAction('deleteOvertime', { overtimeId }, actorRole);
     return;
   }
   const cleanId = sanitizeId(overtimeId, 'ot');
@@ -2193,7 +2237,12 @@ export async function generateMonthlyPayroll(params: {
   actorRole: string;
 }): Promise<string> {
   if (isDemoSessionActive()) {
-    return demoStore.generatePayroll(params);
+    const res = await demoStore.executeOnlineAction<{ payrollId: string }>(
+      'generatePayroll',
+      { periodMonth: params.periodMonth },
+      params.actorRole
+    );
+    return res.payrollId;
   }
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Autentikasi diperlukan.');
@@ -2318,7 +2367,11 @@ export async function advancePayrollStatus(params: {
   actorRole: string;
 }): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.advancePayroll(params);
+    await demoStore.executeOnlineAction(
+      'advancePayroll',
+      { run: params.run, nextStatus: params.nextStatus },
+      params.actorRole
+    );
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -2371,7 +2424,7 @@ export async function deletePayrollRunRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deletePayroll(run, actorRole);
+    await demoStore.executeOnlineAction('deletePayroll', { run }, actorRole);
     return;
   }
   if (run.status === 'Paid') {
@@ -2403,7 +2456,7 @@ export async function savePerformanceReview(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.savePerformance(payload, isNew, actorRole);
+    await demoStore.executeOnlineAction('savePerformance', { record: payload, isNew }, actorRole);
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -2453,7 +2506,7 @@ export async function deletePerformanceReviewRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deletePerformance(reviewId, actorRole);
+    await demoStore.executeOnlineAction('deletePerformance', { reviewId }, actorRole);
     return;
   }
   const cleanId = sanitizeId(reviewId, 'perf');
@@ -2474,7 +2527,7 @@ export async function deletePerformanceReviewRecord(
 
 export async function acknowledgePerformanceReview(reviewId: string): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.acknowledgePerformance(reviewId);
+    await demoStore.executeOnlineAction('acknowledgePerformance', { reviewId }, 'Employee');
     return;
   }
   try {
@@ -2492,7 +2545,7 @@ export async function publishAnnouncement(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.publishAnnouncement(payload, actorRole);
+    await demoStore.executeOnlineAction('publishAnnouncement', { record: payload }, actorRole);
     return;
   }
   const uid = auth.currentUser?.uid;
@@ -2530,7 +2583,11 @@ export async function updateAnnouncementRecord(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.updateAnnouncement(announcementId, payload, actorRole);
+    await demoStore.executeOnlineAction(
+      'updateAnnouncement',
+      { announcementId, record: payload },
+      actorRole
+    );
     return;
   }
   const cleanId = sanitizeId(announcementId, 'ann');
@@ -2556,7 +2613,7 @@ export async function updateAnnouncementRecord(
 
 export async function deleteAnnouncement(announcementId: string, actorRole: string): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteAnnouncement(announcementId, actorRole);
+    await demoStore.executeOnlineAction('deleteAnnouncement', { announcementId }, actorRole);
     return;
   }
   try {
@@ -2576,7 +2633,7 @@ export async function deleteAnnouncement(announcementId: string, actorRole: stri
 
 export async function markNotificationRead(notificationId: string): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.markNotificationRead(notificationId);
+    await demoStore.executeOnlineAction('markNotificationRead', { notificationId }, 'Employee');
     return;
   }
   try {
@@ -2594,7 +2651,7 @@ export async function saveSystemSettings(
   actorRole: string
 ): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.saveSettings(settings, actorRole);
+    await demoStore.executeOnlineAction('saveSettings', { settings }, actorRole);
     return;
   }
   const path = `system_settings/${settings.settingId}`;
@@ -2650,17 +2707,21 @@ export async function uploadSharedPhoto(params: {
     throw new Error('Pilih foto atau isi minimal 2 karakter data/catatan untuk dibagikan.');
   }
   if (isDemoSessionActive()) {
-    const rec = demoStore.uploadSharedPhoto({
-      photoDataUrl: cleanPhoto,
-      caption: cleanCaption,
-      category: params.category || (cleanPhoto.length >= 10 ? 'Galeri Tim' : 'Data & Catatan'),
-      uploaderName: params.uploaderName,
-      uploaderRole: params.uploaderRole,
-      companyId: params.companyId,
-      gpsVerified: params.gpsVerified,
-      sourceDevice: params.sourceDevice,
-    });
-    return rec.photoId;
+    const res = await demoStore.executeOnlineAction<{ photoId: string }>(
+      'uploadSharedPhoto',
+      {
+        photoDataUrl: cleanPhoto,
+        caption: cleanCaption,
+        category: params.category || (cleanPhoto.length >= 10 ? 'Galeri Tim' : 'Data & Catatan'),
+        uploaderName: params.uploaderName,
+        uploaderRole: params.uploaderRole,
+        companyId: params.companyId,
+        gpsVerified: params.gpsVerified,
+        sourceDevice: params.sourceDevice,
+      },
+      params.uploaderRole || 'Employee'
+    );
+    return res.photoId;
   }
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Autentikasi diperlukan.');
@@ -2697,7 +2758,11 @@ export async function updateSharedPhotoRecord(
 ): Promise<void> {
   const cleanCaption = trimStr(caption, FIELD_LIMITS.sharedPhotoCaptionMax);
   if (isDemoSessionActive()) {
-    demoStore.updateSharedPhoto(photoId, cleanCaption, category);
+    await demoStore.executeOnlineAction(
+      'updateSharedPhoto',
+      { photoId, caption: cleanCaption, category },
+      'Employee'
+    );
     return;
   }
   const cleanId = sanitizeId(photoId, 'photo');
@@ -2714,7 +2779,7 @@ export async function updateSharedPhotoRecord(
 
 export async function deleteSharedPhoto(photoId: string): Promise<void> {
   if (isDemoSessionActive()) {
-    demoStore.deleteSharedPhoto(photoId);
+    await demoStore.executeOnlineAction('deleteSharedPhoto', { photoId }, 'Employee');
     return;
   }
   const cleanId = sanitizeId(photoId, 'photo');

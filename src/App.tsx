@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
-import { Database, MailCheck, RefreshCw, RotateCcw } from 'lucide-react';
+import { Database, LogOut, MailCheck, RefreshCw, RotateCcw } from 'lucide-react';
 import { auth, FIREBASE_CONFIG_META } from './firebase';
 import { AuthGate, type PortalPreference } from './components/AuthGate';
 import {
@@ -15,7 +15,7 @@ import {
 import { EmployeeFirebasePortal } from './components/EmployeeFirebasePortal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { demoStore, type DemoPersona } from './services/demoSessionStore';
+import { DEMO_PERSONAS, demoStore, type DemoPersona } from './services/demoSessionStore';
 import {
   restoreMissingMasterSeed,
   subscribeHrmsWorkspace,
@@ -75,9 +75,14 @@ const INITIAL_WORKSPACE: HrmsWorkspaceData = {
 function AppContent() {
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
+  const [demoPersona, setDemoPersona] = useState<DemoPersona | null>(() =>
+    demoStore.getActivePersona()
+  );
   const [userAccount, setUserAccount] = useState<UserAccountRecord | null>(null);
   const [linkedEmployee, setLinkedEmployee] = useState<EmployeeRecord | null>(null);
-  const [portalPreference, setPortalPreference] = useState<PortalPreference>('employee');
+  const [portalPreference, setPortalPreference] = useState<PortalPreference>(
+    () => demoStore.getActivePersona()?.portal || 'employee'
+  );
   const [sandboxRole, setSandboxRole] = useState<UserRole | null>(() => {
     try {
       const saved = window.sessionStorage.getItem(ACTIVE_SANDBOX_ROLE_KEY);
@@ -105,9 +110,6 @@ function AppContent() {
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
 
   useEffect(() => {
-    // Ensure any previous offline browser demo session is cleared so app stays 100% online.
-    demoStore.logoutDemo();
-
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFbUser(user);
       setAuthError(null);
@@ -115,11 +117,17 @@ function AppContent() {
       if (!user) {
         setUserAccount(null);
         setLinkedEmployee(null);
-        setWorkspace(INITIAL_WORKSPACE);
-        setNotifications([]);
+        if (!demoStore.getActivePersona()) {
+          setWorkspace(INITIAL_WORKSPACE);
+          setNotifications([]);
+        }
         setAuthReady(true);
         return;
       }
+
+      // Real Firebase sign-in supersedes any active Demo Sandbox session.
+      demoStore.logoutDemo();
+      setDemoPersona(null);
 
       if (!user.emailVerified) {
         setUserAccount(null);
@@ -191,21 +199,28 @@ function AppContent() {
     return () => unsub();
   }, []);
 
+  const isDemoSession = Boolean(demoPersona && !fbUser);
   const liveUserRecord = fbUser
     ? workspace.users.find((u) => u.uid === fbUser.uid)
     : undefined;
   const realRole = liveUserRecord?.role || userAccount?.role;
-  const isRealSuperAdmin = realRole === 'Super Admin';
-  const subscribedRole: UserRole | undefined =
-    isRealSuperAdmin && sandboxRole ? sandboxRole : realRole;
+  const isRealSuperAdmin = !isDemoSession && realRole === 'Super Admin';
+  const subscribedRole: UserRole | undefined = isDemoSession
+    ? demoPersona?.userAccount.role
+    : isRealSuperAdmin && sandboxRole
+    ? sandboxRole
+    : realRole;
+  const subscribedUid: string | undefined = isDemoSession
+    ? demoPersona?.userAccount.uid
+    : fbUser?.uid;
 
   useEffect(() => {
     const isLiveAuth = Boolean(authReady && fbUser && fbUser.emailVerified && userAccount);
-    if (!isLiveAuth || !subscribedRole || !fbUser) {
+    if ((!isDemoSession && !isLiveAuth) || !subscribedRole || !subscribedUid) {
       return;
     }
 
-    const unsubWorkspace = subscribeHrmsWorkspace(subscribedRole, fbUser.uid, {
+    const unsubWorkspace = subscribeHrmsWorkspace(subscribedRole, subscribedUid, {
       onCompanies: (items: CompanyRecord[], pending: boolean) =>
         setWorkspace((prev) => ({ ...prev, company: items[0], hasPendingWrites: pending })),
       onSettings: (items: SystemSettingsRecord[]) =>
@@ -252,17 +267,38 @@ function AppContent() {
     return () => {
       unsubWorkspace();
     };
-  }, [authReady, fbUser, userAccount, subscribedRole]);
+  }, [authReady, isDemoSession, fbUser, userAccount, subscribedRole, subscribedUid]);
 
-  const handleSandboxOnlineSelect = (persona: DemoPersona) => {
+  const handleDemoLogin = async (persona: DemoPersona) => {
+    if (auth.currentUser) {
+      await signOut(auth);
+    }
+    const active = demoStore.loginDemo(persona.id);
+    setDemoPersona(active);
+    setPortalPreference(active.portal);
+    setSandboxRole(null);
+    setSandboxNotice(null);
+    setAuthError(null);
+  };
+
+  const handleSwitchDemoPersona = (persona: DemoPersona) => {
+    const active = demoStore.loginDemo(persona.id);
+    setDemoPersona(active);
+    setPortalPreference(active.portal);
+    setSandboxNotice(null);
+  };
+
+  const handleResetDemoData = async () => {
+    setSeedingBusy(true);
     try {
-      if (persona.id === 'clear_pending') {
-        window.sessionStorage.removeItem(PENDING_SANDBOX_ROLE_KEY);
-      } else {
-        window.sessionStorage.setItem(PENDING_SANDBOX_ROLE_KEY, persona.userAccount.role);
-      }
-    } catch {
-      // ignore
+      await demoStore.resetOnlineDemoData();
+      setSandboxNotice('Data demo sandbox di server online berhasil direset ke kondisi awal.');
+    } catch (err) {
+      setSandboxNotice(
+        err instanceof Error ? err.message : 'Gagal mereset data demo sandbox di server.'
+      );
+    } finally {
+      setSeedingBusy(false);
     }
   };
 
@@ -299,6 +335,7 @@ function AppContent() {
 
   const handleLogout = async () => {
     demoStore.logoutDemo();
+    setDemoPersona(null);
     setSandboxRole(null);
     setSandboxNotice(null);
     try {
@@ -376,16 +413,17 @@ function AppContent() {
     );
   }
 
-  const activeUid = fbUser?.uid || '';
-  const baseAccount =
-    (activeUid ? workspace.users.find((u) => u.uid === activeUid) : undefined) || userAccount;
+  const activeUid = isDemoSession ? demoPersona?.userAccount.uid || '' : fbUser?.uid || '';
+  const baseAccount = isDemoSession
+    ? workspace.users.find((u) => u.uid === activeUid) || demoPersona?.userAccount || null
+    : (activeUid ? workspace.users.find((u) => u.uid === activeUid) : undefined) || userAccount;
 
-  if (!baseAccount || !activeUid || !fbUser) {
+  if (!baseAccount || !activeUid || (!isDemoSession && !fbUser)) {
     return (
       <AuthGate
         portalPreference={portalPreference}
         onPortalPreferenceChange={setPortalPreference}
-        onSandboxOnlineSelect={handleSandboxOnlineSelect}
+        onDemoLogin={handleDemoLogin}
         authError={authError}
       />
     );
@@ -430,63 +468,123 @@ function AppContent() {
       (e) => e.uid === activeUid || e.employeeId === activeAccount.employeeId
     ) || linkedEmployee;
 
-  const onlineSandboxBar =
-    isRealSuperAdmin || sandboxNotice ? (
-      <div className="bg-emerald-950 text-emerald-50 border-b border-emerald-900 px-4 sm:px-6 py-2 text-xs">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <Database className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-            <span className="font-medium truncate">
-              Sandbox Online · Cloud Firestore ({FIREBASE_CONFIG_META.projectId}) · Peran Aktif:{' '}
-              <strong>{activeAccount.role}</strong>
-            </span>
-          </div>
-
-          {isRealSuperAdmin && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {SANDBOX_ROLES.map((item) => {
-                const active = activeAccount.role === item.role;
-                return (
-                  <button
-                    key={item.role}
-                    type="button"
-                    onClick={() => handleSwitchSandboxRole(item.role, item.portal)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-emerald-900/70 text-emerald-100 hover:bg-emerald-800'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                disabled={seedingBusy}
-                onClick={handleRestoreSeed}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-emerald-900/60 px-2.5 py-1 text-[11px] font-medium text-emerald-100 hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
-              >
-                <RotateCcw className={`h-3 w-3 ${seedingBusy ? 'animate-spin' : ''}`} />
-                <span>{seedingBusy ? 'Memulihkan...' : 'Sinkronkan Data Awal'}</span>
-              </button>
-            </div>
-          )}
+  const onlineSandboxBar = isDemoSession ? (
+    <div className="bg-emerald-950 text-emerald-50 border-b border-emerald-900 px-4 sm:px-6 py-2 text-xs">
+      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <Database className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+          <span className="font-medium truncate">
+            Sandbox Demo Online · Sinkron Real-Time Lintas Perangkat (Tanpa Email Pribadi) · Akun:{' '}
+            <strong>{activeAccount.displayName}</strong> ({activeAccount.role})
+          </span>
         </div>
-        {sandboxNotice && (
-          <div className="max-w-7xl mx-auto mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-emerald-900/80 px-3 py-1.5 text-[11px] text-emerald-100">
-            <span>{sandboxNotice}</span>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {DEMO_PERSONAS.map((persona) => {
+            const active = demoPersona?.id === persona.id;
+            return (
+              <button
+                key={persona.id}
+                type="button"
+                onClick={() => handleSwitchDemoPersona(persona)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-emerald-900/70 text-emerald-100 hover:bg-emerald-800'
+                }`}
+              >
+                {persona.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            disabled={seedingBusy}
+            onClick={handleResetDemoData}
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-emerald-900/60 px-2.5 py-1 text-[11px] font-medium text-emerald-100 hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+          >
+            <RotateCcw className={`h-3 w-3 ${seedingBusy ? 'animate-spin' : ''}`} />
+            <span>{seedingBusy ? 'Mereset...' : 'Reset Data Demo'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 text-[11px] font-medium text-rose-100 hover:bg-rose-900 whitespace-nowrap"
+          >
+            <LogOut className="h-3 w-3" />
+            <span>Keluar</span>
+          </button>
+        </div>
+      </div>
+      {sandboxNotice && (
+        <div className="max-w-7xl mx-auto mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-emerald-900/80 px-3 py-1.5 text-[11px] text-emerald-100">
+          <span>{sandboxNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSandboxNotice(null)}
+            className="font-semibold underline shrink-0"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+    </div>
+  ) : isRealSuperAdmin || sandboxNotice ? (
+    <div className="bg-emerald-950 text-emerald-50 border-b border-emerald-900 px-4 sm:px-6 py-2 text-xs">
+      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <Database className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+          <span className="font-medium truncate">
+            Cloud Firestore ({FIREBASE_CONFIG_META.projectId}) · Peran Aktif:{' '}
+            <strong>{activeAccount.role}</strong>
+          </span>
+        </div>
+
+        {isRealSuperAdmin && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SANDBOX_ROLES.map((item) => {
+              const active = activeAccount.role === item.role;
+              return (
+                <button
+                  key={item.role}
+                  type="button"
+                  onClick={() => handleSwitchSandboxRole(item.role, item.portal)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-emerald-900/70 text-emerald-100 hover:bg-emerald-800'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
             <button
               type="button"
-              onClick={() => setSandboxNotice(null)}
-              className="font-semibold underline shrink-0"
+              disabled={seedingBusy}
+              onClick={handleRestoreSeed}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-emerald-900/60 px-2.5 py-1 text-[11px] font-medium text-emerald-100 hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
             >
-              Tutup
+              <RotateCcw className={`h-3 w-3 ${seedingBusy ? 'animate-spin' : ''}`} />
+              <span>{seedingBusy ? 'Memulihkan...' : 'Sinkronkan Data Awal'}</span>
             </button>
           </div>
         )}
       </div>
-    ) : null;
+      {sandboxNotice && (
+        <div className="max-w-7xl mx-auto mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-emerald-900/80 px-3 py-1.5 text-[11px] text-emerald-100">
+          <span>{sandboxNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSandboxNotice(null)}
+            className="font-semibold underline shrink-0"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+    </div>
+  ) : null;
 
   if (canOpenBackoffice && portalPreference === 'backoffice') {
     return (
